@@ -509,23 +509,25 @@ pub fn credit_kind(w: &mut impl Host, s: u32) -> u32 {
     if kind(0) & 1 == 0 { return 2; }
     if (1..n).any(|k| { let v = kind(k); v & 3 != 0 && v & 1 == 0 }) { 2 } else { 1 }
 }
-/// (0x8009ea50)
-pub fn add_credit(w: &mut impl Host, s: u32, kind: u32, group: u32) {
+/// Add a group of lines to a screen: its title's line number and its first line. Gives the group. (0x8009ea50)
+pub fn add_credit(w: &mut impl Host, title: u32, first: u32, screen: u32) -> u32 {
     let e = 0x800a_5df4 + w.r32(0x800a_4f38) * 12;
-    w.w32(e, s);
-    w.w32(e + 4, kind);
+    w.w32(e, title);
+    w.w32(e + 4, first);
     w.add(0x800a_4f38, 1);
     let step = w.i32(0x800a_4f18);
-    w.add(group + 12, step.wrapping_add(5));
-    w.add(group + 8, 1);
+    w.add(screen + 12, step.wrapping_add(5));
+    w.add(screen + 8, 1);
+    e
 }
-/// (0x8009eaac)
-pub fn new_credit_group(w: &mut impl Host, s: u32) {
+/// Begin a screen of credits with this title. (0x8009eaac)
+pub fn new_credit_group(w: &mut impl Host, title: u32) -> u32 {
     let g = 0x800a_5974 + w.r32(0x800a_4f34) * 16;
-    w.w32(g, s);
+    w.w32(g, title);
     w.add(0x800a_4f34, 1);
     let high = w.i32(0x800a_4f14).wrapping_add(1);
     w.set(g + 12, high);
     let first = 0x800a_5df4 + w.r32(0x800a_4f38) * 12;
     w.w32(g + 4, first);
+    g
 }

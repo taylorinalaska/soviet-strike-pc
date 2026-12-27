@@ -70,7 +70,10 @@ impl Regs {
         (m.gte, m.sr, m.cyc, m.nested, m.hook_armed, m.hook_pending) = (self.gte.clone(), self.sr, self.cyc, self.nested, self.armed, self.pending);
     }
 }
+thread_local! { static AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 struct GaveUp;
+/// Cycles that the original may run with interrupts held back: two lines of the picture.
+const LONG: u64 = 4300;
 impl Machine {
     /// Bytes the original itself does not set reliably: it copies parts of structures it never
     /// filled in, so they hold whatever the stack held before. Found by running the original
@@ -138,7 +141,7 @@ impl Machine {
 /// Checked functions may call other checked functions: those are checked during the original's run.
 fn check(m: &mut Machine) {
     let addr = m.hook_addr; // hooks take no address, so the call site says which one this is
-    if m.trial.is_some() { run_original(m, addr); return; }
+    if m.trial.is_some() || AGAIN.with(|a| a.get()) { run_original(m, addr); return; }
     let n = TABLE.with(|t| t.borrow()[&addr]);
     let before = Regs::take(m);
     let (sp, tick, outer, outer_io) = (m.r[29], m.next_tick, m.journal.take(), m.touched_io);
@@ -171,10 +174,20 @@ fn check(m: &mut Machine) {
             let j2 = m.journal.take().unwrap();
             if m.touched_io { why += "original used hardware, native did not; "; }
             why += &verdict(m, &n, &before, &one, &j2);
-            m.sr = before.sr;
             m.next_tick = tick;
-            m.touched_io |= outer_io;
-            m.journal = outer.map(|mut o| { o.extend(j2); o });
+            if outer.is_none() && m.cyc - before.cyc > LONG {
+                // Interrupts would have come in this time and been lost, so run it again with them.
+                m.undo(&j2);
+                before.put(m);
+                (m.journal, m.touched_io) = (outer, outer_io);
+                AGAIN.with(|a| a.set(true)); // what it calls has been compared
+                run_original(m, addr);
+                AGAIN.with(|a| a.set(false));
+            } else {
+                m.sr = before.sr;
+                m.touched_io |= outer_io;
+                m.journal = outer.map(|mut o| { o.extend(j2); o });
+            }
         }
     }
     if m.fault.is_some() { return; } // stopped in the middle

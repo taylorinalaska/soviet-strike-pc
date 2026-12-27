@@ -21,7 +21,30 @@ pub fn sync(w: &mut impl Host) {
     while w.r32(FLIP) != 0 { w.call(0x8005_c430, &[0]); }
 }
 /// Screen waiting to be shown.
-const FLIP: u32 = 0x8007_e634;
+pub const FLIP: u32 = 0x8007_e634;
+/// Buffer on the screen next, and the one being drawn.
+pub const SHOWN: u32 = 0x8007_e774;
+pub const DRAWN: u32 = 0x8007_e750;
+/// Display settings, 20 bytes each.
+pub const DISPLAYS: u32 = 0x8009_0654;
+/// Go to the other buffer and begin a picture in it.
+pub fn begin(w: &mut impl Host) {
+    let v = w.r32(SHOWN) ^ 1;
+    w.w32(SHOWN, v);
+    w.w32(DRAWN, v);
+    set_drawing(w);
+}
+/// Send the drawing settings of the current buffer. The original sets the first buffer's colour twice, never the second's.
+pub fn set_drawing(w: &mut impl Host) {
+    let c = w.r32(0x8007_df24);
+    for k in 0..3 { w.w8(0x8009_0539 + k, (c >> (8 * k)) as u8); }
+    let v = w.r32(0x8007_e554);
+    for a in [0x8009_0534, 0x8009_0590] { w.w8(a + 2, v as u8); w.w16(a, 5); }
+    let k = w.r32(DRAWN);
+    w.call(0x8005_dbc4, &[0x8009_0520 + k * 92]);
+}
+/// Have the finished picture shown at the next vertical blank.
+pub fn show(w: &mut impl Host) { let k = w.r32(DRAWN); w.w32(FLIP, DISPLAYS + k * 20); }
 /// Send the filled buffer to be drawn and start the other one. (0x80013778)
 pub fn flush(w: &mut impl Host) {
     const WHICH: u32 = 0x8007_e6e0;

@@ -24,6 +24,15 @@ fn main() {
     m.cd.logging = std::env::var("CDLOG").is_ok();
     m.bios.cards[0] = Some(vec![0; 128 * 1024]);
     if let Ok(p) = std::env::var("LOAD") { m.load(&fs::read(p).unwrap()).unwrap(); }
+    // CARD=none|blank|new (not formatted)|file. A file is written back at the end.
+    let card = std::env::var("CARD").ok();
+    match card.as_deref() {
+        None => {}
+        Some("none") => m.bios.cards[0] = None,
+        Some("new") => m.bios.cards[0] = Some(vec![0; 128 * 1024]),
+        Some("blank") => m.bios.cards[0] = Some(psx::bios::blank_card()),
+        Some(p) => m.bios.cards[0] = Some(fs::read(p).unwrap_or_else(|_| psx::bios::blank_card())),
+    }
     if let Ok(p) = std::env::var("PACE") { m.pace = p.parse().unwrap(); }
     if std::env::var("TRACE").is_ok() { m.trace = Some(Default::default()); }
     match std::env::var("NATIVE").as_deref() {
@@ -71,6 +80,7 @@ fn main() {
     if !m.bios.tty.is_empty() { println!("tty: {}", &m.bios.tty[..m.bios.tty.len().min(3000)]); }
     let n = m.cd.log.len();
     for l in m.cd.log.iter().skip(n.saturating_sub(70)) { println!("{l}"); }
+    if let Some(p) = card.filter(|p| !matches!(p.as_str(), "none" | "new" | "blank")) { fs::write(p, m.bios.cards[0].as_ref().unwrap()).unwrap(); }
     if let Ok(p) = std::env::var("SAVE") { fs::write(p, m.save()).unwrap(); }
     shot(&m, &out.join("last.png"));
     if let Some(t) = &m.trace { let mut v: Vec<_> = t.iter().collect(); v.sort(); fs::write(out.join("trace.tsv"), v.iter().map(|(a, n)| format!("{a:08x}\t{n}\n")).collect::<String>()).unwrap(); }

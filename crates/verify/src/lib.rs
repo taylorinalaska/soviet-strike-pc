@@ -668,6 +668,233 @@ pub const COMMON: &[Native] = natives! {
     0x80036204 texture::lock(0) true;
     0x80036294 texture::unlock(0 1) true;
     0x80035f54 texture::release(0) false;
+    0x80027614 level::forget(0) true;
+    0x80027660 level::no_name() false;
+    0x8002766c level::find_chunks(0) true;
+    0x8002773c level::read_chunks() true;
+    0x800277a4 level::past(0 1 2) true;
+    0x800277e8 level::placed_count() true;
+    0x80027858 level::weapons() true;
+    0x800278ec level::type_byte(0 1) true;
+    0x80027930 level::join(0 1 2) true;
+    0x80027974 level::read_carried(0) true;
+    0x80027988 level::read_world(0) true;
+    0x80027ad4 level::resource_tag(0) true;
+    0x80027af0 level::world_name() true;
+    0x80027b14 level::read_types(0) true;
+    0x80027be0 level::resource(0 1 2) true;
+    0x80027c10 level::resource_extra(0 1 2) true;
+    0x80027c40 level::type_models() false;
+    0x80027e74 level::describe_part(0 1 2) false;
+    0x80027f0c level::describe_placed(0 1 2) false;
+    0x80028088 level::read_placed(0) true;
+    0x800280c0 level::read_terrain(0) true;
+    0x800280fc level::read_uses(0) true;
+    0x80028110 level::read_events(0) true;
+    0x80028138 level::read_paths(0) true;
+    0x800281b8 level::read_path_points(0) true;
+    0x800281d8 level::read_junctions(0) true;
+    0x800281f8 level::read_junction_paths(0) true;
+    0x80028218 level::read_zone_objects(0) true;
+    0x80028250 level::read_zones(0) true;
+    0x800282a0 level::read_countdowns(0) true;
+    0x800282d8 level::read_counters(0) true;
+    0x80028310 level::read_areas(0) true;
+    0x80028360 level::read_area_events(0) true;
+    0x80028398 level::read_sequences(0) true;
+    0x800283d0 level::read_light(0) true;
+    0x80028418 level::read_weapons(0) true;
+    0x8002849c level::read_first_scripts(0) true;
+    0x800284b8 level::read_scripts(0) true;
+    0x800284d4 level::read_camera_paths(0) true;
+    0x800284e8 level::read_camera_points(0) true;
+    0x800284fc level::read_groups(0) true;
+    0x80028510 level::read_group_members(0) true;
+    0x80028524 level::load_sounds(0) false;
+    0x800285e0 level::load() true;
+    0x800286bc level::unload() true;
+    0x80028744 level::player_scripts(0) true;
+    0x80028868 level::make_placed(0 1) true;
+    0x80028b14 level::make_all() true;
+    0x80028c18 level::nothing_1() true;
+    0x80028c20 level::nothing_2() true;
+    0x80028c28 level::nothing_3() true;
+    0x800296dc level::nothing_4() false;
+    0x800296e4 level::nothing_5() false;
+    0x80028c30 level::terrain() true;
+    0x80028c40 level::carried(0) true;
+    0x80028ca8 level::counter_done(0) true;
+    0x80028cf4 level::all_done() true;
+    0x80029328 level::each_in_group(0 1 2) false;
+    0x800295c8 level::each_named(0 1 2) false;
+    0x80029bf8 level::leave_junction(0) true;
+    0x8004d184 level::no_areas() false;
+    0x8004d194 level::start_zones() false;
+    0x8004d284 level::start_areas() false;
+    0x80036ce4 level::load_resources(0 1) true;
+    0x80036d1c level::free_resources(0) false;
+    0x80036d44 level::find_resource(0 1 2) true;
+    0x80036ddc level::resource_data(0 1 2 3) true;
+    0x80036e30 level::resource_word(0 1 2 3) true;
+    0x80036c84 level::compare_names(0 1) true;
+    0x80036c68 level::compare_names_too(0 1) true;
+    0x80036e70 level::find_named(0 1) true;
+    0x80036f28 level::named_resource(0 1 2) true;
+    0x80044de4 level::place_textures(0 1) false;
+    0x80035390 level::low_textures() false;
+    0x8003536c level::high_textures() false;
+    0x800125c8 level::prepare_mesh(0) false;
+    0x80031e30 level::class(0) true;
+    0x80014fa0 level::set_light(0) false;
+    0x8001edd8 memory::set_up(0 1 2) false;
+    0x8001f0f0 memory::set_up_main() false;
+    0x8001ee44 memory::free_total(0) true;
+    0x8001ee80 memory::free_largest(0) true;
+    0x8001eecc memory::take(0 1) true;
+    0x8001ef64 memory::take_high(0 1) true;
+    0x8001f018 memory::give_back(0) false;
+    0x8001f120 memory::no_scratch() true;
+    0x8001f138 memory::take_scratch(0) false;
+    0x8001f194 memory::empty_scratch() false;
+    0x8001f1ac memory::forget_most() false;
+    0x8001f1c4 memory::free_scratch() false;
+    0x8001f1f0 memory::end() false;
+    0x8001f210 memory::get(0 1) true;
+    0x8001f334 memory::free(0) true;
+    0x8003ec50 create::new_pool(0 1) true;
+    0x8003ecac create::free_pool(0) false;
+    0x8003ecd0 create::from_pool(0) true;
+    0x8004b8d4 create::open_weapons() false;
+    0x8004b94c create::close_weapons() false;
+    0x8003b0e8 create::first_mount(0) true;
+    0x8003b194 create::mount_count(0) true;
+    0x8003b244 create::exit_count(0) true;
+    0x8003b2f4 create::first_point(0 1) true;
+    0x8004b9f0 create::arm(0 1 2) false;
+    0x8004b978 create::arm_all(0 1 2) false;
+    0x8004bb7c create::add_weapon(0 1 2 3 4) false;
+    0x8004bc44 create::set_up_weapon(0 1 2 3 4) false;
+    0x8004bd00 create::add_mount(0 1) false;
+    0x8004bf44 create::refill(0 1) false;
+    0x8004bfa0 create::refill_one(0) false;
+    0x8002b2a8 create::me() true;
+    0x800497b4 create::set_player(0) false;
+    0x800497c8 create::swap_player(0) false;
+    0x800497dc create::restore_player() false;
+    0x8002b2b8 create::helicopter(0 1 2 3) true;
+    0x8002b818 create::louder(0) true;
+    0x8002b870 create::quieter(0) true;
+    0x8002b8d8 create::end_helicopter(0 1 2 3) true;
+    0x8002c6a0 create::crashed_on(0 1 2) true;
+    0x8002c9e8 create::arm_helicopter(0 1 2) true;
+    0x8002cb58 create::attempts_left(0 1 2) true;
+    0x8002cb74 create::rotor(0 1 2) true;
+    0x8003726c create::weapon_panel(0 1) false;
+    0x8003dcbc create::set_up_motion(0) false;
+    0x800497f0 create::vehicle(0 1 2) true;
+    0x80049b48 create::arm_vehicle(0 1 2) true;
+    0x80023fa4 create::set_up_track(0 1 2 3) false;
+    0x80023f28 create::track_shapes() false;
+    0x80048340 create::call_method(0) false;
+    0x8004837c create::call_method_of_all(0 1 2) false;
+    0x800483b0 create::open_messages() true;
+    0x80048404 create::close_messages() false;
+    0x8003a080 create::no_sounds_playing() false;
+    0x8003ee94 create::copy_speed(0 1 2) true;
+    0x800441f4 create::start_view(0 1) false;
+    0x800443a8 create::reset_view() false;
+    0x80044464 create::next_view() false;
+    0x8004448c create::keep_view() false;
+    0x800444a0 create::restore_view() false;
+    0x80011a30 game::stop_clock(0) false;
+    0x80011a40 game::frame() false;
+    0x80011d6c game::menu_frame() false;
+    0x80020000 game::count_frame() true;
+    0x80020074 game::start_frames() false;
+    0x80020130 game::each_frame(0) true;
+    0x80020150 game::frame_function() true;
+    0x8002017c game::no_frame_function(0) true;
+    0x800201a8 game::end_frames() false;
+    0x80011e88 game::open(0) false;
+    0x80011f2c game::close(0) false;
+    0x800127ec game::open_mission() false;
+    0x80012764 game::nothing_1() false;
+    0x8001276c game::nothing_2() false;
+    0x80014fc0 game::nothing_3() false;
+    0x80016cd0 game::nothing_4() false;
+    0x80024834 game::nothing_5() false;
+    0x80031ee4 game::nothing_6() true;
+    0x80012774 game::judge() false;
+    0x80012850 game::close_mission() false;
+    0x80012880 game::open_level() false;
+    0x80012910 game::close_level() false;
+    0x80012e88 game::load() false;
+    0x80012f48 game::unload() false;
+    0x80012fc4 game::main_loop() false;
+    0x80013520 game::play(0) false;
+    0x80030be0 game::choose_message() false;
+    0x80030d2c game::mark_quit(0) false;
+    0x80031b34 game::stop_film() false;
+    0x80031bb0 game::complete_classes() false;
+    0x80031ca0 game::open_classes() false;
+    0x80031d88 game::close_classes() false;
+    0x80031e74 game::tell_classes(0) false;
+    0x80045d24 game::open_objects() false;
+    0x80045d64 game::close_objects() false;
+    0x80045d90 game::open_lists() true;
+    0x80045ea4 game::close_lists() false;
+    0x80045f90 game::get(0) true;
+    0x80045fb0 game::free(0) false;
+    0x8003badc game::get_some(0) true;
+    0x8003ca48 game::free_some(0) true;
+    0x8004288c game::no_speech() false;
+    0x800428c4 game::lift_start(0 1 2) true;
+    0x80042938 game::lift_update(0) true;
+    0x80031ae0 game::turning_start(0 1 2) true;
+    0x80043e4c game::hold_map(0) false;
+    0x80043ed8 game::release_map() false;
+    0x80043ff0 game::reread_blocks() false;
+    0x80043b14 game::no_blocks() false;
+    0x80043bec game::no_reads() false;
+    0x80043c04 game::open_map() false;
+    0x80043f7c game::close_map() false;
+    0x800135dc game::empty_shapes() false;
+    0x800136b4 game::open_shapes(0) false;
+    0x80013744 game::close_shapes() false;
+    0x80014100 game::new_ring(0) true;
+    0x800141bc game::free_ring(0) false;
+    0x800143d4 game::skip_ring(0 1) true;
+    0x8001440c game::open_work() false;
+    0x8001442c game::close_work() false;
+    0x8001444c game::get_work(0) false;
+    0x80014474 game::free_work() false;
+    0x80013fac game::get_cleared(0) true;
+    0x80014024 game::free_cleared(0) true;
+    0x8001406c game::set_memory(0 1) true;
+    0x8001f3b4 game::get_plain(0) true;
+    0x8001f3d4 game::free_plain(0) false;
+    0x800195d8 game::new_records(0 1) true;
+    0x80019690 game::free_records(0) false;
+    0x80019704 game::each_free(0 1 2) true;
+    0x80019924 game::clear_numbers(0) false;
+    0x80019980 game::new_numbers(0) true;
+    0x800199d0 game::new_places(0) true;
+    0x80019a54 game::free_places(0) true;
+    0x80019bd8 game::places(0 1) true;
+    0x80019bec game::inverse_table() false;
+    0x800198e0 game::seed() true;
+    0x80019868 game::set_seed(0) true;
+    0x80019770 game::step_seed(0) true;
+    0x80016c88 game::reset_projection() false;
+    0x80023e74 game::open_effects() false;
+    0x80023e9c game::close_effects() false;
+    0x80024814 game::open_tracks() false;
+    0x80035320 game::close_textures() false;
+    0x800352a4 game::free_textures(0) false;
+    0x8003528c game::take_palettes(0) true;
+    0x800353ac game::open_textures(0 1) true;
+    0x80036f88 game::open_panel() false;
+    0x80037320 game::close_panel() false;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -700,6 +927,7 @@ pub const GAME: &[Native] = natives! {
     0x8009b228 ground::slope(0 1 2) true;
     0x8009b34c ground::side_lengths(0 1 2 3 4) false;
     0x8009b714 ground::seen_offset(0 1) true;
+    0x80098204 level::light_ramp(0) false;
 };
 /// Only while the front end's overlay is loaded. Both overlays share their addresses, so these are
 /// listed without the top bit.
@@ -764,9 +992,45 @@ pub const FEND: &[Native] = natives! {
     0x0009e2f4 pages::open_story() false;
     0x0009e5f8 pages::draw_story() false;
     0x0009e980 pages::credit_kind(0) true;
-    0x0009ea50 pages::add_credit(0 1 2) false;
-    0x0009eaac pages::new_credit_group(0) false;
+    0x0009ea50 pages::add_credit(0 1 2) true;
+    0x0009eaac pages::new_credit_group(0) true;
     0x0009c90c draw::picture_stretched(0) false;
+    0x0009eb0c credits::lay_out() false;
+    0x0009ed2c credits::draw_screen(0) false;
+    0x0009f04c credits::draw_credits() false;
+    0x0009f144 credits::open_credits() false;
+    0x0009f330 credits::credits_event(0) true;
+    0x0009e944 credits::close_credits() false;
+    0x0009e528 credits::reset_story() false;
+    0x0009f3c4 saves::sums(0 1 2) false;
+    0x0009f434 saves::set_sums() false;
+    0x0009f490 saves::check_sums(0 1) true;
+    0x0009f53c saves::open_saves() false;
+    0x0009f5f0 saves::close_saves() false;
+    0x0009f638 saves::draw_saves() false;
+    0x000a0240 saves::show_saves(0) true;
+    0x000a0278 saves::tell(0) false;
+    0x000a02d8 saves::offer_format() true;
+    0x000a0418 saves::look() true;
+    0x000a06a4 saves::set_slot(0) false;
+    0x000a06b4 saves::step_slot(0 1) false;
+    0x000a0720 saves::next_slot(0 1) false;
+    0x000a07e0 saves::read_file() true;
+    0x000a0844 saves::load_page() false;
+    0x000a0b78 saves::write_file(0) true;
+    0x000a0c88 saves::may_replace() true;
+    0x000a0d14 saves::save_game() true;
+    0x000a11e0 saves::save_page() false;
+    0x00098fec front::intro() false;
+    0x000a1574 front::title_picture(0 1 2 3 4) false;
+    0x00098a18 front::close_film() false;
+    0x00098b1c front::open_film() false;
+    0x0009b6bc front::load_fonts() false;
+    0x0009ab38 front::message() false;
+    0x0009b81c front::start() false;
+    0x0009b9f4 front::stop() false;
+    0x0009b088 front::run() false;
+    0x000a18d8 front::front_end(0) false;
 };
 /// Messages are tables of (key, value) ended by a zero key, sent through a ring buffer and two
 /// work buffers. The value beside the zero key is whatever was on the caller's stack.
@@ -807,7 +1071,9 @@ pub const LIBRARY: &[u32] = &[0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x
     // Films and recordings: next frame, play a film, start, step and stop a recording.
     0x800524b0, 0x800540b4, 0x80056884, 0x800568c0, 0x8005660c,
     // Picture decoder: start, size, decode, stop.
-    0x8003977c, 0x800396c0, 0x80039a5c, 0x800397fc];
+    0x8003977c, 0x800396c0, 0x80039a5c, 0x800397fc,
+    // Counter; in the menus: stop and start the credits' music.
+    0x8005c350, 0x0009e76c, 0x0009e800];
 /// Stand in for a library call: do what the game waits for, and hash what it would send.
 pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -821,7 +1087,7 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
         0x8005_6884 => (a, b).hash(&mut h),
         0x8003_96c0 => (a, b).hash(&mut h),
         0x8003_9a5c => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..3 { m.ram_r32(m.r[29] + 16 + k * 4).hash(&mut h); } }
-        0x8005_68c0 | 0x8005_660c | 0x8003_977c | 0x8003_97fc => {}
+        0x8005_68c0 | 0x8005_660c | 0x8003_977c | 0x8003_97fc | 0x0009_e76c | 0x0009_e800 => {}
         0x8001_dd78 | 0x8001_e070 => (a, b, c).hash(&mut h),
         0x8007_27ac | 0x8007_2828 | 0x8006_145c => (a, b).hash(&mut h),
         0x8006_1498 => (a, b, c, m.r[7]).hash(&mut h),
@@ -837,7 +1103,9 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
         0x8003_9c58 | 0x8003_9cb4 => m.r[2] = 1,
         0x8007_2848 | 0x8006_df5c | 0x8006_9b00 => m.r[2] = 0,
         // The screen switch that the vertical blank interrupt would do.
+        0x8005_c430 if a == !0 => m.r[2] = m.recorded.as_ref().map_or(0, |r| r.len()) as u32,
         0x8005_c430 => m.write32(0x8007_e634, 0),
+        0x8005_c350 => m.r[2] = 4321,
         0x8005_da58 => {
             for k in 1..b { m.write32(a + k * 4, a + k * 4 - 4 & 0xff_ffff); }
             m.write32(a, 0x7_c5a8);

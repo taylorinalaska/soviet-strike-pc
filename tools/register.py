@@ -2,7 +2,7 @@
 A function is taken if its doc comment ends with (0xADDRESS) and it takes the surroundings `w` first."""
 import re, sys, os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-FEND = {'menu', 'pages'}  # their overlay addresses belong to the front end, listed without the top bit
+FEND = {'menu', 'pages', 'credits', 'saves', 'front'}  # their overlay addresses belong to the front end, listed without the top bit
 lib = os.path.join(root, 'crates/verify/src/lib.rs'); s = open(lib, encoding='utf8').read()
 sym = open(os.path.join(root, 'docs/symbols.tsv'), encoding='utf8').read()
 tables = {'COMMON': [], 'GAME': [], 'FEND': []}

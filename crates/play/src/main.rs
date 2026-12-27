@@ -10,15 +10,6 @@ const KEYS: [(Key, u16); 18] = [
     (Key::X, 1 << 13), (Key::C, 1 << 15), (Key::V, 1 << 12), (Key::Q, 1 << 10), (Key::E, 1 << 11),
     (Key::Key1, 1 << 8), (Key::Key3, 1 << 9), (Key::A, 1 << 10), (Key::D, 1 << 11),
 ];
-/// A freshly formatted 128 KiB memory card.
-fn blank_card() -> Vec<u8> {
-    let mut c = vec![0u8; 128 * 1024];
-    c[0] = b'M'; c[1] = b'C'; c[127] = 0x0e;
-    for i in 1..16 { let f = &mut c[i * 128..(i + 1) * 128]; f[0] = 0xa0; f[8] = 0xff; f[9] = 0xff; f[127] = 0xa0; }
-    for i in 16..36 { let f = &mut c[i * 128..(i + 1) * 128]; f[..4].fill(0xff); f[8] = 0xff; f[9] = 0xff; }
-    let (a, b) = c.split_at_mut(63 * 128); b[..128].copy_from_slice(&a[..128]);
-    c
-}
 /// Stops the machine when the window closes, even inside a call from native code.
 const CLOSED: &str = "closed";
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -31,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut m = Machine::new(&exe, disc);
     let card = root.join("saves/card1.mcd");
     fs::create_dir_all(root.join("saves"))?;
-    m.bios.cards[0] = Some(fs::read(&card).ok().filter(|c| c.len() == 128 * 1024).unwrap_or_else(blank_card));
+    m.bios.cards[0] = Some(fs::read(&card).ok().filter(|c| c.len() == 128 * 1024).unwrap_or_else(psx::bios::blank_card));
     if let Some(s) = opt("--state") { m.load(&fs::read(s)?)?; }
     if a.iter().any(|x| x == "--native") { m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
 

@@ -215,7 +215,7 @@ pub fn named_group(w: &mut impl Host, number: u32) -> u32 {
     for k in 0..w.i32(t).max(0) as u32 { p = t + 4 + k * 4; if w.u8(p + 3) == number { break; } }
     p
 }
-fn member(w: &mut impl Host, k: u32) -> (u32, u32) {
+pub fn member(w: &mut impl Host, k: u32) -> (u32, u32) {
     let p = w.r32(0x8008_887c) + k * 4 + 4;
     let id = (w.u16(p) << 13).wrapping_add(0xc00);
     let t = w.r32(0x8007_e158);

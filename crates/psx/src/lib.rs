@@ -97,6 +97,9 @@ pub struct Machine {
     pub nested: u32,
 }
 
+/// Unwinds native code after the machine stopped.
+pub(crate) struct Stopped;
+
 impl Machine {
     pub fn new(exe: &[u8], disc: cd::Disc) -> Self {
         let w = |o: usize| u32::from_le_bytes(exe[o..o + 4].try_into().unwrap());
@@ -128,7 +131,8 @@ impl Machine {
     /// Run until the next vertical blank, or a fault, then do the work between frames.
     pub fn run_frame(&mut self) {
         let f = self.frame;
-        while self.frame == f && self.fault.is_none() { self.step(); }
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| while self.frame == f && self.fault.is_none() { self.step(); }));
+        if let Err(e) = done { if !e.is::<Stopped>() { std::panic::resume_unwind(e); } }
         self.between_frames();
     }
     pub fn between_frames(&mut self) {

@@ -61,12 +61,16 @@ impl Machine {
     pub fn call_any(&mut self, addr: u32, args: &[u32]) -> u32 {
         let key = self.hook_key(addr | 0x8000_0000);
         let native = if self.trial.is_some() && self.recorded.is_none() { None } else { self.hooks.get(&key).copied() };
-        let Some(h) = native else { return self.call_guest(addr, args) };
+        let Some(h) = native else { let v = self.call_guest(addr, args); self.leave_if_stopped(); return v; };
         for (i, a) in args.iter().take(4).enumerate() { self.r[4 + i] = *a; }
         self.hook_addr = key;
         h(self);
+        self.leave_if_stopped();
         self.r[2]
     }
+    /// Native code may loop until original code or an interrupt changes something. Once the machine
+    /// has stopped nothing changes any more, so leave all native code at once; `run_frame` catches this.
+    fn leave_if_stopped(&self) { if self.fault.is_some() && self.trial.is_none() { std::panic::resume_unwind(Box::new(crate::Stopped)); } }
     /// Call guest code from the host and run it to completion.
     pub fn call_guest(&mut self, addr: u32, args: &[u32]) -> u32 {
         let save = (self.pc, self.npc, self.r[31]);

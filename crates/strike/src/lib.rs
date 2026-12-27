@@ -2,6 +2,10 @@
 //!
 //! Each function names the original address it replaces, so `verify` can compare the two.
 pub mod host;
+pub mod game;
+pub mod create;
+pub mod level;
+pub mod memory;
 pub mod clip;
 pub mod draw;
 pub mod effect;
@@ -48,3 +52,6 @@ pub mod bindings;
 pub mod strings;
 pub mod menu;
 pub mod pages;
+pub mod credits;
+pub mod saves;
+pub mod front;

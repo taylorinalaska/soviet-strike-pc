@@ -61,3 +61,18 @@ Addresses are for the front end's overlay (FENDCD.OVL at 80097f44).
 
 ## Button bindings
 24 bytes each, table ended by a zero word: buttons, two rule words, state at the start (+12), three flag bytes, event number (+16), address of the state or 0 (+20).
+
+## Saved games
+One memory card file, BASLUS-00061SVTSTRKE, 0x700 bytes, read and written whole (crates/strike/src/saves.rs):
+- 0x000: 0x200 bytes of card header (title and icon), copied from 800a4f40 of the front end program.
+- 0x200: eight slots of 0x90 bytes:
+  - +00 unused by these pages, +04 name: up to 17 letters and a zero (empty: free slot)
+  - +18 the game settings block, 0x18 bytes: +1 mission, +2 weapon load, +3 control layout, +4 sound volume, +5 music volume,
+    +8 what happens next (0 first start, 1 mission done, 2 mission lost with a recording, 3 other message), +c flags,
+    +10 and +12 the recording and its text, +14 message number
+  - +30 the player's own control layout, 0x58 bytes
+  - +88 sum of (byte + place + slot), +8c mix: for each byte `mix = ((byte ^ mix) << 1) + slot`. A slot whose sums are wrong is emptied.
+
+## Credits (Credits.idf)
+A text file with numbered lines. An empty line or a name is a line of its group; a line ending in `:` is a group's title; a line in
+capitals only (spaces allowed) starts a new screen. The last screen is centred.

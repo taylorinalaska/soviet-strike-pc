@@ -55,7 +55,9 @@ impl Machine {
         self.sr &= !1;
         self.r[29] = EXC_SP - 0x800 * (self.bios.saved.len() as u32 - 1).min(4);
         let pending = self.istat & self.imask;
-        if let Some((t, c, sp)) = self.bios.card_done { if self.cyc >= t { self.bios.card_done = None; self.deliver(c, sp); } }
+        if let Some((t, c, sp)) = self.bios.card_done { if self.cyc >= t { self.bios.card_done = None; self.deliver(c, sp);
+            // A check that went well also reports its last sector: the game's handler skips exactly one such event.
+            if (c, sp) == (0xf400_0001, 4) { self.deliver(0xf000_0011, 4); } } }
         if pending & 1 != 0 {
             if self.bios.pad_on {
                 for p in 0..2 {
@@ -137,7 +139,9 @@ impl Machine {
             (0xa0, 0x49) => { self.gpu.gp0(a); v = 0; }
             (0xa0, 0xab) | (0xa0, 0xac) => { // _card_info, _card_load
                 let s = (a >> 4 & 1) as usize;
-                let spec = if self.bios.cards[s].is_none() { 0x100 } else if f == 0xab && !self.bios.card_seen { self.bios.card_seen = true; 0x2000 } else { 4 };
+                let spec = if self.bios.cards[s].is_none() { 0x100 } else if f == 0xab && !self.bios.card_seen { self.bios.card_seen = true; 0x2000 } // just put in
+                    else if f == 0xac && !self.bios.cards[s].as_ref().unwrap().starts_with(b"MC") { 0x2000 } // not formatted
+                    else { 4 };
                 self.card(0xf400_0001, spec); v = 1;
             }
             (0xa0, 0xad) => {}
@@ -200,4 +204,13 @@ impl Machine {
         if z { self.write8(a + s.len() as u32, 0); }
         self.cyc += s.len() as u64 * 6;
     }
+}
+/// A freshly formatted 128 KiB memory card.
+pub fn blank_card() -> Vec<u8> {
+    let mut c = vec![0u8; 128 * 1024];
+    c[0] = b'M'; c[1] = b'C'; c[127] = 0x0e;
+    for i in 1..16 { let f = &mut c[i * 128..(i + 1) * 128]; f[0] = 0xa0; f[8] = 0xff; f[9] = 0xff; f[127] = 0xa0; }
+    for i in 16..36 { let f = &mut c[i * 128..(i + 1) * 128]; f[..4].fill(0xff); f[8] = 0xff; f[9] = 0xff; }
+    let (a, b) = c.split_at_mut(63 * 128); b[..128].copy_from_slice(&a[..128]);
+    c
 }

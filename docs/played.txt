@@ -1,0 +1,38 @@
+# Native functions that contain waiting loops or read files, so their calls cannot be compared one by one.
+# Checked by playing the same buttons with original and native code and comparing pictures and flow.
+00098a18 close_film
+00098b1c open_film
+00098fec intro
+0009ab38 message
+0009b088 run
+0009b6bc load_fonts
+0009b81c start
+0009b9f4 stop
+000a0278 tell
+000a02d8 offer_format
+000a0844 load_page
+000a0b78 write_file
+000a0c88 may_replace
+000a0d14 save_game
+000a11e0 save_page
+000a1574 title_picture
+000a18d8 front_end
+80011e88 open (a mission's or the menus' parts)
+80011f2c close
+800127ec open_mission
+80012850 close_mission
+80012880 open_level
+80012910 close_level
+80012e88 load
+80012f48 unload
+80012fc4 main_loop
+80013520 play
+80028524 load_sounds
+800285e0 load level file
+80028b14 make_all
+80036ce4 load_resources
+80036f88 open_panel
+80043c04 open_map
+80043f7c close_map
+8002773c read_chunks
+80027988 read_world
