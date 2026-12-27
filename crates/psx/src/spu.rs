@@ -1,9 +1,9 @@
 //! Sound unit: 24 ADPCM voices, envelopes, noise and reverb at 44.1 kHz.
-#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 struct Voice { addr: u32, rep: u32, pos: u32, buf: [i16; 28], hist: [i32; 2], tail: [i16; 3], env: i32, phase: u8, wait: u32, vol: [Vol; 2], out: i32, flags: u8 }
-#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 struct Vol { reg: u16, level: i32, wait: u32 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Spu { regs: Vec<u16>, pub ram: Vec<u8>, v: [Voice; 24], main: [Vol; 2], taddr: u32, endx: u32, noise: i32, noise_t: i32, rev: u32, tick: bool, rev_out: [i32; 2], rev_in: [i32; 2], pub irq: bool, irq_flag: bool, cap: u32, gauss: Vec<i32> }
 
 /// Envelope step shared by voices and sweeps: returns (cycles to wait, change).
@@ -26,6 +26,17 @@ impl Vol {
     }
 }
 impl Spu {
+    /// What differs from another chip, if anything. How a transfer is made (two bits of the control register) does not matter.
+    pub fn differs(&self, o: &Spu) -> Option<String> {
+        for (k, (a, b)) in self.regs.iter().zip(&o.regs).enumerate() {
+            let m = if k == 0xd5 { !0x30 } else { !0 };
+            if a & m != b & m { return Some(format!("register {k:x} is {a:x} / {b:x}")); }
+        }
+        if let Some(k) = self.ram.iter().zip(&o.ram).position(|(a, b)| a != b) { return Some(format!("memory at {k:x}")); }
+        if let Some(k) = (0..24).find(|k| self.v[*k] != o.v[*k]) { return Some(format!("voice {k}: {:?} / {:?}", self.v[k], o.v[k])); }
+        if self.main != o.main || self.taddr != o.taddr || self.endx != o.endx || self.rev != o.rev || self.irq != o.irq || self.irq_flag != o.irq_flag { return Some("volume, place, ends or alarm".into()); }
+        None
+    }
     pub fn new() -> Spu {
         // Interpolation kernel: the hardware table is a windowed Gaussian that sums to about 0x7f80.
         let mut g = vec![0i32; 512];

@@ -27,6 +27,8 @@ pub struct Bios {
 pub const EXC_SP: u32 = 0x8000_e000;
 
 impl Machine {
+    /// The console's random numbers.
+    pub fn random(&mut self) -> u32 { self.bios.seed = self.bios.seed.wrapping_mul(0x41c6_4e6d).wrapping_add(0x3039); self.bios.seed >> 16 & 0x7fff }
     pub(crate) fn syscall(&mut self) {
         self.give_up_if_trial();
         self.touched_io = true;
@@ -134,7 +136,7 @@ impl Machine {
             (0xa0, 0x28) => { for i in 0..b { self.write8(a.wrapping_add(i), 0); } self.cyc += b as u64 * 4; v = a; }
             (0xa0, 0x2a) => { if a != 0 { for i in 0..c { let x = self.read8(b.wrapping_add(i)); self.write8(a.wrapping_add(i), x); } } self.cyc += c as u64 * 6; v = a; }
             (0xa0, 0x2b) => { for i in 0..c { self.write8(a.wrapping_add(i), b as u8); } self.cyc += c as u64 * 4; v = a; }
-            (0xa0, 0x2f) => { self.bios.seed = self.bios.seed.wrapping_mul(0x41c6_4e6d).wrapping_add(0x3039); v = self.bios.seed >> 16 & 0x7fff; }
+            (0xa0, 0x2f) => v = self.random(),
             (0xa0, 0x39) | (0xa0, 0x44) | (0xa0, 0x70) | (0xa0, 0x72) => {}
             (0xa0, 0x49) => { self.gpu.gp0(a); v = 0; }
             (0xa0, 0xab) | (0xa0, 0xac) => { // _card_info, _card_load

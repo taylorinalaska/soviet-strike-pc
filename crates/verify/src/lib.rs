@@ -52,6 +52,11 @@ impl Host for World<'_> {
     fn screen_send(&mut self, words: &[u32]) { for v in words { self.0.gpu.gp0(*v); } self.0.gpu.take_cost(); }
     fn screen_control(&mut self, word: u32) { self.0.gpu.gp1(word) }
     fn screen_take(&mut self) -> u32 { self.0.gpu.read() }
+    fn random(&mut self) -> u32 { self.0.random() }
+    fn sound_read(&mut self, reg: u32) -> u16 { self.0.spu.read(reg * 2) }
+    fn sound_write(&mut self, reg: u32, v: u16) { self.0.spu.write(reg * 2, v) }
+    fn sound_send(&mut self, data: &[u8]) { for b in data.chunks_exact(4) { self.0.spu.dma_write(u32::from_le_bytes(b.try_into().unwrap())); } }
+    fn sound_take(&mut self, bytes: u32) -> Vec<u8> { (0..bytes / 4).flat_map(|_| self.0.spu.dma_read().to_le_bytes()).collect() }
     fn load_save(&mut self, name: &str) -> Option<Vec<u8>> { std::fs::read(self.0.saves.join(name)).ok() }
     /// The new file takes the old one's place only once it is complete.
     fn store_save(&mut self, name: &str, bytes: &[u8]) -> bool {
@@ -148,8 +153,57 @@ pub const DECODER_WAITS: &[Native] = natives! {
     0x80072888 pictures::on_codes(0) true;
     0x800728ac pictures::on_pixels(0) true;
 };
+/// The sound library, compared with NATIVE=draw too, by what is in the sound chip afterwards.
+pub const SOUND: &[Native] = natives! {
+    0x8006c1a0 soundchip::share(0 1) true;
+    0x8006c1f4 soundchip::take(0) true;
+    0x8006c7bc soundchip::give_back(0) false;
+    0x8006d4a8 soundchip::echo_voices(0 1) true;
+    0x800657d0 soundchip::no_echo() false;
+    0x8006d67c soundchip::alarm(0) true;
+    0x8006d7ac soundchip::alarm_place(0) true;
+    0x8006d854 soundchip::key(0 1) false;
+    0x8006df5c soundchip::status(0) true;
+    0x8006d8cc soundchip::set_voice(0) false;
+    0x8006e294 soundchip::set_volume(0) false;
+    0x80061218 soundchip::set_loudness(0 1) false;
+    0x80061158 soundchip::loudness(0) false;
+    0x8006e050 soundchip::send(0 1) true;
+    0x8006dff0 soundchip::fetch(0 1) true;
+    0x8006e0b0 soundchip::set_place(0) true;
+    0x8006e0ec soundchip::place() true;
+    0x8006e104 soundchip::set_mode(0) true;
+    0x8006e138 soundchip::mode() true;
+    0x8006e234 soundchip::on_sent(0) true;
+    0x80064118 voices::open() false;
+    0x80064158 voices::set_table(0 1 2) false;
+    0x80064c68 voices::reserve(0) true;
+    0x80064ca0 voices::close_bank(0) false;
+    0x80064d8c voices::open_bank(0 1) true;
+    0x80065270 voices::send_samples(0 1) true;
+    0x80061498 voices::note_on(0 1 2 3) true;
+    0x8006145c voices::note_off(0 1) true;
+    0x80069b00 voices::tone_on(0 1 2 3 4 5 6) true;
+    0x80069ef0 voices::tone_off(0 1 2 3 4) true;
+    0x8006a6b4 voices::bend(0 1 2 3 4 5 6) true;
+    0x8006aa68 voices::set_volume(0 1 2) true;
+    0x800614e4 voices::tick() false;
+};
+/// The rest of it: nothing to compare.
+pub const SOUND_WAITS: &[Native] = natives! {
+    0x8006e17c soundchip::sent(0) true;
+    0x80064748 voices::start_clock() false;
+    0x80064788 voices::stop_clock() false;
+    0x80065340 voices::samples_sent(0) true;
+};
 /// Recordings, and the start of the disc: these work the sound output directly, so they are not run when comparing.
 pub const DIRECT: &[Native] = natives! {
+    0x800201b8 program::run() false;
+    0x80071758 program::random() true;
+    0x80071738 program::copy(0 1 2) true;
+    0x80060870 program::start_transforms() false;
+    0x8005fd98 program::television() true;
+    0x8004ee58 program::speech_room() true;
     0x8001d674 files::start(0 1 2) true;
     0x8001d7d4 files::stop() true;
     0x800567f4 recording::play(0 1 2) false;

@@ -38,7 +38,7 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/verify/src/lib.rs` (address, module::function(argument numbers),
    is the result checked) and the names to docs/symbols.tsv. Both overlays share their addresses, so the front end's functions are listed
    without the top bit (0009xxxx); its modules are named in `FEND` in that script.
-3. Run `bash tools/check.sh` (ten to twenty minutes). It plays 45 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
+3. Run `bash tools/check.sh` (ten to twenty minutes). It plays 49 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
    people pickup and landing, two raids; title; missions 2 to 5: a raid and a pickup each) and compares every call. Done means compared and never different; it writes docs/checked.txt.
 4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
@@ -59,6 +59,7 @@ the harness's return address, and the unused word after a message table's end ma
 - [~] Native rewrite: run tools/progress.py
 - [x] Films, speech clips, credits music and saved games work without the disc and memory card hardware
 - [x] Drawing library and picture decoder native, equal in every pixel of every call compared
+- [x] Sound library native, chip equal after every call compared; `main` native (checked by a cold start)
 - [ ] Verification over all missions
 - [ ] Game runs without the reference machine
 - [ ] PC features: resolutions, widescreen, settings, key binding
@@ -80,19 +81,27 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- Still original: `main` (800201b8) and what is left of the console's own library (from 8005b5fc): sound sequences and voices, sound memory
-  and transfers, pads, waiting for the vertical blank, interrupts, rand and memcpy. The library is the last thing that ties the game to
-  the reference machine.
+- Still original: only the console's library for interrupts, the wait for the vertical blank (8005c430), its callbacks, timers and
+  pads, and the disc start and stop inside files.rs. Every function of the game itself has a native version, `main` included
+  (program.rs). Next: let native play run its own frame loop (vertical blank, timer and pads from the PC) instead of the machine's
+  interrupts; then the machine can go.
+- Sound library (soundchip.rs: chip, sound memory; voices.rs: banks, voices, tick) is native. It reaches the chip through
+  `Host::sound_read`, `sound_write`, `sound_send` and `sound_take`; the chip itself is still psx/spu.rs, which a PC version keeps as
+  its mixer. `NATIVE=draw` compares it too: chip registers, all sound memory, every voice, written memory and result, with the chip
+  held still meanwhile. `OLDSOUND=1` brings the original back in native play. In native play sending takes no time and what is
+  called when it is done is called from inside `send`, so state must be set before sending (movie.rs `sent`, driver.rs `load_speech`).
+- Left out of the sound library because the game cannot reach it: the player of note sequences, its own clock, echo set-up, sliding
+  volumes and pans.
 - Drawing library (screen.rs) and picture decoder (pictures.rs) are native. They reach the graphics chip through `Host::screen_send`,
   `screen_control` and `screen_take`, so a modern renderer goes there. They are compared with `NATIVE=draw` (run.exe): the native function
   runs, all is put back, the original runs, and video memory, chip state, written memory and result must be equal. check.sh does this in
-  five stretches. In native play drawing takes no time; `OLDDRAW=1` brings the original library back.
+  nine stretches. In native play drawing takes no time; `OLDDRAW=1` brings the original library back.
 - Saved states made by the original keep functions registered with its library (the table at 8007c480, for example). Native replacements
   must use the library's own places for such things, or native play from a saved state waits for calls that never come.
 - console.rs has the library functions that only compute (angles, texture page numbers, usual drawing settings). GsGetTimInfo (8006078c) is
-  translated but no compared stretch reached it. Left of this kind: rand, memcpy.
-- Count on 2026-12-27: 1102 of 1324 game functions compared and equal (83.9 % of the bytes), 46 only checked by playing, 102 replaced,
-  74 small ones not reached by any test (72 of them are translated; no native version: 800201b8, 8004ee58; progress.py lists all as "still original").
+  translated but no compared stretch reached it.
+- Count on 2026-12-27: 1102 of 1324 game functions compared and equal (83.9 % of the bytes), 47 only checked by playing, 102 replaced,
+  73 small ones not reached by any test (all translated; progress.py lists all as "still original").
 - While a long function runs again with interrupts, what interrupts call is now compared too; before, it was silently left out.
 - Functions in docs/replaced.txt have no counterpart: native code does their work in another way (disc access, film streaming, speech
   clips, credits music, memory card). The ones that act on the machine directly are listed as `DIRECT` in crates/verify/src/lib.rs and run

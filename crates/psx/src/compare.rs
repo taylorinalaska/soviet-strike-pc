@@ -52,6 +52,7 @@ impl Machine {
     /// The drawing library: see `check_drawing`.
     pub fn install_drawing(&mut self, list: &[Native]) { self.install_checked(list); for n in list { self.hooks.insert(n.addr, check_drawing); } }
     /// Functions that work in another way than the original's: see `check_replaced`.
+    pub fn install_sound(&mut self, list: &[Native]) { self.install_checked(list); for n in list { self.hooks.insert(n.addr, check_sound); } }
     pub fn install_replaced(&mut self, list: &[Native]) {
         self.install_checked(list);
         for n in list { self.hooks.insert(n.addr, check_replaced); }
@@ -285,6 +286,40 @@ fn check_drawing(m: &mut Machine) {
     let mut why = new.differs(&m.gpu).map_or(String::new(), |s| format!("native / original: {s}; "));
     for (a, v) in one.e.iter().filter(|(a, v)| m.byte(**a) != **v).take(4) { why += &format!("[{a:x}] want {:02x} got {v:02x}; ", m.byte(*a)); }
     if n.returns && one.v != v0 { why += &format!("v0 want {v0:x} got {:x}; ", one.v); }
+    STATS.with(|s| {
+        let mut s = s.borrow_mut(); let s = s.get_mut(&addr).unwrap();
+        s.calls += 1;
+        if !why.is_empty() { s.bad += 1; let r = before.r; if s.first.is_none() { s.first = Some(format!("args {:x} {:x} {:x} {:x}: {why}", r[4], r[5], r[6], r[7])); } }
+    });
+}
+/// Compare sound functions the same way, by the sound chip. It plays nothing meanwhile.
+fn check_sound(m: &mut Machine) {
+    let addr = m.hook_addr;
+    if m.trial.is_some() { return run_original(m, addr); }
+    let n = TABLE.with(|t| t.borrow()[&addr]);
+    let before = Regs::take(m);
+    let sp = m.r[29];
+    let (old, tick, sample) = (m.spu.clone(), m.next_tick, m.next_sample);
+    m.next_tick = u64::MAX;
+    m.journal = Some(vec![]);
+    m.trial = Some(m.cyc + 200_000_000);
+    (n.f)(m);
+    m.trial = None;
+    let one = Trial::take(m, sp);
+    let new = std::mem::replace(&mut m.spu, old);
+    m.undo(&one.j);
+    before.put(m);
+    m.next_tick = tick;
+    m.next_sample = u64::MAX;
+    let on = m.sr & 1;
+    m.sr &= !1;
+    run_original(m, addr);
+    m.next_sample = sample;
+    m.sr |= on;
+    if m.fault.is_some() { return; }
+    let mut why = new.differs(&m.spu).map_or(String::new(), |s| format!("native / original: {s}; "));
+    for (a, v) in one.e.iter().filter(|(a, v)| m.byte(**a) != **v).take(4) { why += &format!("[{a:x}] want {:02x} got {v:02x}; ", m.byte(*a)); }
+    if n.returns && one.v != m.r[2] { why += &format!("v0 want {:x} got {:x}; ", m.r[2], one.v); }
     STATS.with(|s| {
         let mut s = s.borrow_mut(); let s = s.get_mut(&addr).unwrap();
         s.calls += 1;

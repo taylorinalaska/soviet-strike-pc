@@ -45,6 +45,13 @@ pub trait Host {
     fn screen_send(&mut self, words: &[u32]);
     fn screen_control(&mut self, word: u32);
     fn screen_take(&mut self) -> u32;
+    /// The sound chip: its registers, counted in halves, and bytes to and from the place in its memory that register 0xd3 gives.
+    fn sound_read(&mut self, reg: u32) -> u16;
+    fn sound_write(&mut self, reg: u32, v: u16);
+    fn sound_send(&mut self, data: &[u8]);
+    fn sound_take(&mut self, bytes: u32) -> Vec<u8>;
+    /// The next random number, 0 to 32767.
+    fn random(&mut self) -> u32;
     /// Read a file of saved games; write one, and whether that worked.
     fn load_save(&mut self, name: &str) -> Option<Vec<u8>>;
     fn store_save(&mut self, name: &str, bytes: &[u8]) -> bool;

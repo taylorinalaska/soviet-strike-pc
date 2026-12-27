@@ -253,11 +253,11 @@ pub fn send(w: &mut impl Host, from: u32, bytes: u32, side: u32) {
     w.call(0x8006_e0b0, &[place + (n & 3) * PART]);
     w.call(0x8006_e050, &[from, PART]);
 }
-/// After the left side, send the right. The sound library calls this. (0x80052b3c)
+/// After the left side, send the right. The sound library calls this, now within `send` already. (0x80052b3c)
 pub fn sent(w: &mut impl Host) {
     let s = w.r32(STREAM);
     match w.r32(s + 0x7b44) {
-        1 => { let (from, n) = (w.r32(s + 0x7b4c), w.r32(s + 0x7b50)); send(w, from, n, 1); w.w32(s + 0x7b44, 2); }
+        1 => { let (from, n) = (w.r32(s + 0x7b4c), w.r32(s + 0x7b50)); w.w32(s + 0x7b44, 2); send(w, from, n, 1); }
         2 => { w.w32(s + 0x7b44, 0); if w.r32(s + 0x7b48) != 0 { w.add(s, PART as i32); w.w32(s + 0x7b48, 0); } }
         _ => {}
     }

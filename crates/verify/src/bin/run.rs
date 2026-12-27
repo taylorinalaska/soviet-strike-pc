@@ -2,6 +2,7 @@
 //! Env: LOAD=state file to start from, SAVE=state file to write at the end, CDLOG=1.
 //! NATIVE=check compares native code with the original; NATIVE=use runs the native code (gameplay states only).
 //! NATIVE=draw compares only the drawing library and picture decoder, by the pictures they make. OLDDRAW=1 with NATIVE=use keeps the original ones.
+//! It compares the sound library too, by the state of the sound chip; OLDSOUND=1 keeps the original one.
 //! PACE=percent changes how long original instructions take (100 is normal), to see what depends on speed.
 //! POKE="frame:change,..." forces situations. Changes: `addr=value` (hex; `addr.1` or `addr.2` for
 //! bytes or halves, `*addr` to follow a pointer) and `goto=KIND/use[/n]`, which moves the helicopter to the
@@ -39,8 +40,8 @@ fn main() {
     m.saves = std::env::var("SAVES").map_or(out.join("saves"), Into::into);
     match std::env::var("NATIVE").as_deref() {
         Ok("check") => { psx::compare::ignore_unused(verify::unused); m.record_library(verify::LIBRARY, verify::imitate); m.install_replaced(verify::REPLACED); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); m.install_checked(verify::FEND); }
-        Ok("draw") => { m.install_drawing(verify::DRAWING); m.install_drawing(verify::DECODER); }
-        Ok("use") => { if std::env::var("OLDDRAW").is_err() { m.install(verify::DRAWING); m.install(verify::DECODER); m.install(verify::DECODER_WAITS); } m.install(verify::REPLACED); m.install(verify::DIRECT); m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
+        Ok("draw") => { m.install_drawing(verify::DRAWING); m.install_drawing(verify::DECODER); m.install_sound(verify::SOUND); }
+        Ok("use") => { if std::env::var("OLDDRAW").is_err() { m.install(verify::DRAWING); m.install(verify::DECODER); m.install(verify::DECODER_WAITS); } if std::env::var("OLDSOUND").is_err() { m.install(verify::SOUND); m.install(verify::SOUND_WAITS); } m.install(verify::REPLACED); m.install(verify::DIRECT); m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
         _ => {}
     }
     let pokes: Vec<(u64, String)> = std::env::var("POKE").map_or(vec![], |s| s.split(',').filter(|k| !k.is_empty()).map(|k| { let (f, b) = k.split_once(':').unwrap(); (f.parse().unwrap(), b.to_string()) }).collect());

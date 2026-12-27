@@ -271,8 +271,8 @@ pub fn load_speech(w: &mut impl Host, group: u32, clip: u32, owner: u32) -> u32 
     w.call(SET_MODE, &[0]);
     let place = w.r32(s + 16);
     w.call(SET_PLACE, &[place]);
-    w.call(0x8006_e050, &[samples, size]);
     w.w32(SENT, 0);
+    w.call(0x8006_e050, &[samples, size]);
     while w.r32(SENT) == 0 { w.call(0x8005_c430, &[!0]); }
     w.call(SET_CALLBACK, &[before]);
     w.call(SET_MODE, &[mode]);
