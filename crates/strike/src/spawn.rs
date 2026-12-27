@@ -79,7 +79,7 @@ pub fn free(w: &mut impl Host, o: u32) -> u32 {
 }
 /// Join a new part to the end of a carrier. (0x80046138)
 pub fn join(w: &mut impl Host, carrier: u32, part: u32) {
-    let last = w.call(0x8004_6450, &[carrier]);
+    let last = crate::flight::last_part(w, carrier);
     let n = w.u16(last + 0x2a);
     w.w16(part + 0x2a, n.wrapping_add(1) as u16);
     w.w32(last + PART, part);

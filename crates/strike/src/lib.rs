@@ -16,6 +16,7 @@ pub mod pad;
 pub mod song;
 pub mod sweep;
 pub mod camera;
+pub mod flight;
 pub mod player;
 pub mod route;
 pub mod shot;

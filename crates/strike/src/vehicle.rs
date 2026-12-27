@@ -20,7 +20,7 @@ pub fn think(w: &mut impl Host, o: u32) -> u32 {
     let (a, b) = (w.vec(o + POS), w.vec(player + POS));
     let near = motion::rough(a, b) < 0xc_0000;
     let f = w.push(0x38);
-    w.call(0x8003_d100, &[o + POS, player + POS, f + 0x18]);
+    crate::flight::angles_between(w, o + POS, player + POS, f + 0x18);
     let way = w.r32(f + 0x18);
     w.pop(0x38);
     w.w16(o + 0x94, if near { 0 } else { 0x100 });
@@ -162,7 +162,7 @@ pub fn in_sight(w: &mut impl Host, a: u32, b: u32, wide: u32) -> u32 {
     let c = f + 0x20;
     w.set_vec(c, p);
     w.set_vec(c + 12, q);
-    w.call(0x8003_d100, &[a, b, c + 0x18]);
+    crate::flight::angles_between(w, a, b, c + 0x18);
     w.w32(c + 0x24, wide);
     w.w32(c + 0x28, 1);
     let d = math::rough_distance(p[0], p[2], q[0], q[2]);

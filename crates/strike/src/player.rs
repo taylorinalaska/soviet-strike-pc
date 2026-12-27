@@ -1,15 +1,15 @@
 //! The player's helicopter. There is one, at a fixed address.
 use crate::{host::Host, land, list, object::{self, method, ANGLE, CARRIER, DATA, FLAGS, ID, KIND, POS, TIME}, spawn};
 
-const ME: u32 = 0x8008_3658;
-const CLOCK: u32 = 0x8007_e694;
+pub const ME: u32 = 0x8008_3658;
+pub const CLOCK: u32 = 0x8007_e694;
 /// State: landing (7), hooking (0x38), winch (0x700), crash (0x7800) and others.
-const STATE: u32 = 0x8008_3790;
-const STATUS: u32 = 0x8008_378c;
+pub const STATE: u32 = 0x8008_3790;
+pub const STATUS: u32 = 0x8008_378c;
 const HOVER: u32 = 0x8008_3708;
 const VOLUME: u32 = 0x8008_36b7;
-const SOUND: u32 = 0x8002_4dcc;
-const SAY: u32 = 0x8003_8000;
+pub const SOUND: u32 = 0x8002_4dcc;
+pub const SAY: u32 = 0x8003_8000;
 const fn name(b: &[u8; 4]) -> u32 { u32::from_be_bytes(*b) }
 fn send(w: &mut impl Host, o: u32, what: u32, by: u32) { let f = w.push(0x20); w.w32(f + 0x10, what); method(w, o, 0x40, f + 0x10, by); w.pop(0x20); }
 
@@ -28,7 +28,7 @@ pub fn set_hover(w: &mut impl Host) {
 /// Put down what hangs on the winch. (0x800305ec)
 pub fn release_load(w: &mut impl Host) {
     if w.r32(STATUS) & 0x1000 == 0 { return; }
-    let load = w.call(0x8004_6474, &[ME]);
+    let load = crate::flight::take_last_part(w, ME);
     w.w16(load + 0x2a, 0xffff);
     let (t, id) = (w.r32(CLOCK), w.r32(load + ID));
     w.w32(load + CARRIER, id);
@@ -169,7 +169,7 @@ pub fn look_at(w: &mut impl Host, o: u32) -> u32 {
     } else {
         if !place || use_ != 5 || status & 0x2000 != 0 || s as u8 != 0x87 || status >> 16 & 0x3f != d >> 23 & 0x3f { return 0; }
         // Lower the load onto its place.
-        let load = w.call(0x8004_6450, &[ME]);
+        let load = crate::flight::last_part(w, ME);
         w.bits(STATE, 7, 0x8001);
         let p = w.vec(o + POS);
         let ground = land::height(w, p[0], p[2]);

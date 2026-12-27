@@ -287,6 +287,21 @@ pub const COMMON: &[Native] = natives! {
     0x8001f764 pad::replayed(0 1) true;
     0x8005a130 song::play(0 1) true;
     0x80037224 draw::gauge_colour(0 1 2) true;
+    0x8002be04 flight::think(0) true;
+    0x80030750 flight::read_controls() false;
+    0x8002bf44 flight::steer(0) true;
+    0x8002ccb4 flight::move_by(0) false;
+    0x8002fc8c flight::hook() false;
+    0x8002f424 flight::winch() false;
+    0x8002ea38 flight::landing() false;
+    0x8002da5c flight::crash() false;
+    0x8002e1ac flight::break_up() false;
+    0x80030234 flight::fire() false;
+    0x8002d2a8 flight::stop_gun() false;
+    0x8002c4c4 flight::draw(0) true;
+    0x80046450 flight::last_part(0) true;
+    0x80046474 flight::take_last_part(0) true;
+    0x8003d100 flight::angles_between(0 1 2) false;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -307,3 +322,15 @@ pub const GAME: &[Native] = natives! {
     0x8009b608 motion::heading_between(0 1) true;
     0x8009aa0c effect::light_ground(0 1 2) false;
 };
+/// Messages are tables of (key, value) ended by a zero key, sent through a ring buffer and two
+/// work buffers. The value beside the zero key is whatever was on the caller's stack.
+pub fn after_end_mark(m: &Machine, a: u32) -> bool {
+    let r = |p: u32| m.ram_r32(p);
+    let queue = r(0x8007_e5a4);
+    let inside = |base: u32, size: u32| a.wrapping_sub(base & 0x1f_ffff) < size;
+    let (ring, size) = (r(queue), r(queue + 4));
+    let word = a & !3;
+    // The ring wraps, so the word before its first one is its last.
+    let key = if word == ring & 0x1f_ffff { ring + size - 4 } else { 0x8000_0000 | word - 4 };
+    (inside(ring, size) || inside(r(0x8007_e5ac), 0x200) || inside(r(0x8007_e778), 0x200)) && r(key) == 0
+}

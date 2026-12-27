@@ -32,9 +32,16 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 - Format tests: `cargo test --release -p strike -- --include-ignored`
 
 ## Porting a function
-1. Write it in `crates/strike` as plain Rust on real types, with the original address in its doc comment.
-2. Add an adapter and table line in `crates/verify/src/lib.rs`, and a name in docs/symbols.tsv.
-3. Run with `NATIVE=check`. It counts as done only with calls > 0 and bad = 0. "skipped" means it touched hardware and was not compared.
+1. Write it in `crates/strike` as plain Rust, with the original address in its doc comment.
+2. Add a table line in `crates/verify/src/lib.rs` (address, module::function(argument numbers), is the result checked) and a name in docs/symbols.tsv.
+3. Run `bash tools/check.sh` (about a minute). It plays eight stretches (start, flying, fighting, crash, last life, crate pickup,
+   people pickup and landing, title) and compares every call. Done means compared and never different; it writes docs/checked.txt.
+4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
+   it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
+5. Also play it with `NATIVE=use` and compare pictures.
+
+What the comparison ignores: dead stack, bytes the original leaves unset (found by rerunning it with junk in new stack frames),
+the harness's return address, and the unused word after a message table's end mark.
 
 ## Status
 - [x] Disc extraction, overlay addresses, full decompile, SDK function names
@@ -52,5 +59,8 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-Port by module, most-called first: text drawing (800515e4, 80050c38), polygon setup (800155c8, 80015d6c, 80016198),
-terrain drawing (8009b7b0, 8003239c), object lists and method tables (800466a4, 80033620, 8003b88c).
+- `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Biggest per-frame parts left:
+  terrain drawing (80098d00, 8009831c, 80098840, 8009a3cc), main object drawing (80046804, 800489b0), camera (800444c0, 800450d0,
+  80043758), displays (800376b0, 800374ac, 80038570), mission scripts (8002af3c, 80028d68, 80028ec0), weapons (8004c154),
+  people and vehicle logic, sound commands (80024dcc, 8002534c, 80026b5c), then the front end.
+- Not compared yet: plain_colour, blocked, detach (never called in the tests); letting passengers off; missions 2 to 5.

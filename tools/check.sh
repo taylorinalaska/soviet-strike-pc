@@ -2,10 +2,14 @@
 # Compare native code with the original in several stretches of play, all at once.
 # Prints functions that ever differed, and totals. Usage: bash tools/check.sh
 cd "$(dirname "$0")/.."; out=shots/check; mkdir -p $out
-run() { LOAD=states/$2 NATIVE=check timeout 280 ./target/release/run.exe . $3 0 $out/$1 "$4" > $out/$1.txt 2>&1 || echo "$1 did not finish"; }
+run() { POKE="$5" LOAD=states/$2 NATIVE=check timeout 500 ./target/release/run.exe . $3 0 $out/$1 "$4" > $out/$1.txt 2>&1 || echo "$1 did not finish"; }
 run start m1_start.st 5400 "4250:0,5200:10,5400:8010" &
 run fly   m1_fly.st   7200 "6000:8000,6200:8020,6400:8010,6600:2000,6700:8080,6900:1010,7000:4020" &
 run fight m1_fly.st   7200 "6000:4000,6100:2020,6300:8010,6500:4080,6700:0010,6900:c000,7050:0" &
+run crash m1_fly.st   7200 "6000:0,6900:8010" "6010:80083786.2=1" &
+run last  m1_fly.st   7400 "6000:0" "6010:*8007e6ec.1=0,6011:80083786.2=1" &
+run crate m1_fly.st   7400 "6000:0,7100:10" "6010:goto=CRGO/1/26,6500:goto=ZONE/4" &
+run lift  m1_fly.st   7800 "6000:0,7600:10" "6010:goto=DUDE/3/49,6900:goto=ZONE/4" &
 run title title.st    4300 "2850:0,2900:8,2910:0,3100:8,3110:0,3500:8,3510:0" &
 wait
 grep -h FAULT $out/*.txt

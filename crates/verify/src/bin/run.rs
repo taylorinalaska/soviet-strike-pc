@@ -1,6 +1,9 @@
 //! Headless runner: run.exe <project dir> <frames> [shot every N] [out dir] [input script]
 //! Env: LOAD=state file to start from, SAVE=state file to write at the end, CDLOG=1.
 //! NATIVE=check compares native code with the original; NATIVE=use runs the native code (gameplay states only).
+//! POKE="frame:change,..." forces situations. Changes: `addr=value` (hex; `addr.1` or `addr.2` for
+//! bytes or halves, `*addr` to follow a pointer) and `goto=KIND/use[/n]`, which moves the helicopter to the
+//! nth object of that kind with that use number. WHERE=1 lists such objects at the end.
 //! Input script: "frame:hexbuttons,..." each held until the next entry.
 use psx::{cd::Disc, Machine};
 use std::{fs, path::Path};
@@ -20,20 +23,24 @@ fn main() {
     if let Ok(p) = std::env::var("LOAD") { m.load(&fs::read(p).unwrap()).unwrap(); }
     if std::env::var("TRACE").is_ok() { m.trace = Some(Default::default()); }
     match std::env::var("NATIVE").as_deref() {
-        Ok("check") => { m.install_checked(verify::COMMON); m.install_checked(verify::GAME); }
+        Ok("check") => { psx::compare::ignore_unused(verify::after_end_mark); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); }
         Ok("use") => { m.install(verify::COMMON); m.install(verify::GAME); }
         _ => {}
     }
+    let pokes: Vec<(u64, String)> = std::env::var("POKE").map_or(vec![], |s| s.split(',').filter(|k| !k.is_empty()).map(|k| { let (f, b) = k.split_once(':').unwrap(); (f.parse().unwrap(), b.to_string()) }).collect());
     let t = std::time::Instant::now();
     let mut loud = 0u64;
     let mut wav = vec![];
     while m.frame < frames && m.fault.is_none() {
         m.pad[0] = keys.iter().rev().find(|k| k.0 <= m.frame).map_or(0, |k| k.1);
+        let now = m.frame;
+        for (_, c) in pokes.iter().filter(|p| p.0 == now) { poke(&mut m, c); }
         m.run_frame();
         loud += m.audio.iter().filter(|s| s[0].unsigned_abs() > 200).count() as u64;
         wav.append(&mut m.audio);
         if every > 0 && m.frame % every == 0 { shot(&m, &out.join(format!("f{:06}.png", m.frame))); }
     }
+    if std::env::var("WHERE").is_ok() { for (o, kind, d, p) in objects(&m) { println!("object {o:08x} {kind} use {} flags {d:08x} at {:x} {:x} {:x}", d >> 29, p[0], p[1], p[2]); } }
     println!("frame {} in {:.1?}, pc {:08x} ra {:08x}, loud samples {loud}, prims {:?}", m.frame, t.elapsed(), m.pc, m.r[31], m.gpu.counts);
     // Likely call chain: stack words that point just after a call instruction.
     let (mpc, msp, mra) = m.main_state();
@@ -60,6 +67,36 @@ fn main() {
     w.extend(44100u32.to_le_bytes()); w.extend(176400u32.to_le_bytes()); w.extend([4, 0, 16, 0]); w.extend(b"data"); w.extend(n.to_le_bytes());
     for s in wav { w.extend(s[0].to_le_bytes()); w.extend(s[1].to_le_bytes()); }
     fs::write(out.join("audio.wav"), w).unwrap();
+}
+/// Objects in the two id tables: address, kind, description flags, position.
+fn objects(m: &Machine) -> Vec<(u32, String, u32, [u32; 3])> {
+    let r = |a: u32| m.ram_r32(a);
+    let ram = |a: u32| a >= 0x8001_0000 && a < 0x8020_0000 && a & 3 == 0;
+    let (perm, temp) = (r(0x8007_e158), r(0x8007_e15c));
+    let mut list: Vec<u32> = (0..r(perm)).map(|k| r(perm + 4 + k * 4)).collect();
+    list.extend((0..r(temp + 4)).filter(|k| r(temp + 16 + k * 8) != !0).map(|k| r(temp + 20 + k * 8)));
+    list.into_iter().filter(|o| ram(*o) && ram(r(o + 12)) && ram(r(o + 16))).map(|o| {
+        let kind = r(r(o + 12)).to_be_bytes().map(|b| if b.is_ascii_graphic() { b as char } else { '.' }).iter().collect();
+        (o, kind, r(r(o + 16) + 0x20), [r(o + 0x2c), r(o + 0x30), r(o + 0x34)])
+    }).collect()
+}
+fn poke(m: &mut Machine, c: &str) {
+    let (what, v) = c.split_once('=').unwrap();
+    if what == "goto" {
+        let mut v = v.split('/');
+        let (kind, want, n) = (v.next().unwrap(), v.next().unwrap().parse::<u32>().unwrap(), v.next().map_or(0, |n| n.parse().unwrap()));
+        let Some((o, _, _, p)) = objects(m).into_iter().filter(|o| o.1 == kind && o.2 >> 29 == want).nth(n) else { println!("no {c}"); return };
+        println!("frame {}: to {kind} {o:08x}", m.frame);
+        m.write32(0x8008_3684, p[0]);
+        m.write32(0x8008_3688, p[1] + 0x4_0000);
+        m.write32(0x8008_368c, p[2]);
+        for k in 0..3 { m.write32(0x8008_36b8 + k * 4, 0); } // stop
+        return;
+    }
+    let (what, size) = what.split_once('.').unwrap_or((what, "4"));
+    let hex = |s: &str| u32::from_str_radix(s, 16).unwrap();
+    let a = match what.strip_prefix('*') { Some(p) => m.ram_r32(hex(p)), None => hex(what) };
+    match size { "1" => m.write8(a, hex(v) as u8), "2" => m.write16(a, hex(v) as u16), _ => m.write32(a, hex(v)) }
 }
 fn shot(m: &Machine, p: &Path) {
     let (w, h, d) = m.gpu.picture();
