@@ -125,3 +125,9 @@ pub fn heading_between(w: &mut impl Host, a: u32, b: u32) -> u32 {
 }
 /// Rough flat distance between two world points.
 pub fn rough(a: [i32; 3], b: [i32; 3]) -> i32 { math::rough_distance(a[0], a[2], b[0], b[2]) }
+/// Step x and z along a heading. (0x8003ce1c)
+pub fn step_forward(w: &mut impl Host, x: u32, z: u32, by: i32, angle: u32) {
+    let (s, c) = w.tables().sin_cos(angle);
+    w.add(x, math::mul(s, by));
+    w.add(z, math::mul(c, by));
+}

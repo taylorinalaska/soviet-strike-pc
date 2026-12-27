@@ -6,7 +6,7 @@ use crate::{draw::texture_page, host::Host, list};
 
 const FRAME: u32 = 0x8007_e334;
 /// Loaded page and reload count for each texture.
-const LOADED: u32 = 0x8009_23f4;
+pub const LOADED: u32 = 0x8009_23f4;
 /// Ground textures: 32 x 32 entries of owner and page number.
 const GROUND: u32 = 0x8009_10bc;
 

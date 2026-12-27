@@ -105,3 +105,27 @@ pub fn random(w: &mut impl Host) -> u32 {
     w.w32(0x8007_f144 + b * 4, v);
     v
 }
+/// Read from a ring buffer: start, size, mask, read and write positions. (0x800142ec)
+pub fn ring_read(w: &mut impl Host, ring: u32, to: u32, want: i32) -> i32 {
+    let [base, size, mask, read, write] = [0, 4, 8, 12, 16].map(|k| w.r32(ring + k));
+    let n = want.min((write.wrapping_sub(read) & mask) as i32);
+    if n > 0 {
+        for k in 0..n as u32 { let p = read + k; let v = w.r8(base + if p >= size { p - size } else { p }); w.w8(to + k, v); }
+        let end = read + n as u32;
+        w.w32(ring + 12, (if size < end { end - size } else { end }) & mask);
+    }
+    n
+}
+/// Next message from the main queue: its number, and any contents. (0x8002650c)
+pub fn next_message(w: &mut impl Host, kind: u32, body: u32) -> bool {
+    let (q, buf) = (w.r32(0x8007_e5a4), w.r32(0x8007_e778));
+    if w.r32(q + 12) == w.r32(q + 16) { return false; }
+    ring_read(w, q, buf, 4);
+    let n = w.i32(buf);
+    ring_read(w, q, buf + 4, n - 4);
+    let v = w.r32(buf + 4);
+    w.w32(kind, v);
+    let n = w.i32(buf);
+    if n < 9 { for k in 0..4 { w.w8(body + k, 0); } } else { for k in 0..(n - 8) as u32 { let v = w.r8(buf + 8 + k); w.w8(body + k, v); } }
+    true
+}

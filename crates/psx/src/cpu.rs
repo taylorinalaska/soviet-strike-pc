@@ -34,7 +34,8 @@ impl Machine {
         self.set(link, pc.wrapping_add(8));
         self.npc = target;
         if let Some(t) = &mut self.trace { *t.entry(target).or_default() += 1; }
-        if !self.hooks.is_empty() {
+        // Both programs' overlays load at the same place; the first word there is their number.
+        if !self.hooks.is_empty() && (target < 0x8009_7f44 || self.ram_r32(0x8009_7f44) == 5) {
             if let Some(h) = self.hooks.get(&target).copied() {
                 // Run the delay slot, then the native replacement, then return to the caller.
                 let ret = pc.wrapping_add(8);
@@ -122,6 +123,13 @@ impl Machine {
             5 => if s != t { self.branch(pc, imm) },
             6 => if s as i32 <= 0 { self.branch(pc, imm) },
             7 => if s as i32 > 0 { self.branch(pc, imm) },
+            9 if rs == 29 && rt == 29 && self.frame_fill.is_some() && (imm as i32) < 0 => {
+                // Testing for use of unset stack data: every new frame starts as junk.
+                let (lo, hi) = ((ea & 0x1f_ffff) as usize, (s & 0x1f_ffff) as usize);
+                let fill = self.frame_fill.unwrap();
+                self.ram[lo..hi].fill(fill);
+                self.set(rt, ea);
+            }
             8 | 9 => self.set(rt, ea),
             10 => self.set(rt, ((s as i32) < imm as i32) as u32),
             11 => self.set(rt, (s < imm) as u32),

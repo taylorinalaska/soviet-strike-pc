@@ -3,7 +3,7 @@
 //! A model header points at its points (+0x28), normals (+0x2c), faces (+0x30), materials
 //! (+0x34) and sphere sizes (+0x38). A placed model is: model, 9-word rotation, position,
 //! centre in the world, door/part state.
-use crate::{draw, host::{Host, V3}, light, matrix};
+use crate::{draw, host::{Host, V3}, light, matrix, texture};
 
 const VIEW: u32 = 0x8007_e7b0;
 const EYE_DIR: u32 = 0x8007_e7a4;
@@ -89,6 +89,50 @@ fn project(w: &mut impl Host, m: u32, keep_3d: bool) -> bool {
 pub fn project_flat(w: &mut impl Host, m: u32) -> bool { project(w, m, false) }
 /// (0x80015388)
 pub fn project_3d(w: &mut impl Host, m: u32) -> bool { project(w, m, true) }
+/// Bring a model's textures into video memory and correct its texture positions for any
+/// that have moved since last time. (0x80014888)
+pub fn load_textures(w: &mut impl Host, model: u32) -> u32 {
+    let t = w.r32(model - 4);
+    if t == 0 { return 0; }
+    for k in 0..w.i16(t).max(0) as u32 {
+        let e = t + 4 + k * 12;
+        let (id, image) = (w.u16(e + 4), w.r32(e + 8));
+        let (wide, high) = (w.i16(image + 4), w.i16(image + 6));
+        let page = texture::page_for(w, image + 12, id, wide, high, 0);
+        let loads = w.r32(texture::LOADED + id * 8 + 4);
+        if w.r32(e) == loads { continue; }
+        w.w32(e, loads);
+        let (x, y) = if page == 0 { (0, 0) } else { (w.r16(page + 16), w.r16(page + 8)) };
+        w.w16(image, x);
+        w.w16(image + 2, y);
+        let (dx, dy) = ((x as u8 & 0x3f).wrapping_sub(w.r8(e + 6)), (y as u8).wrapping_sub(w.r8(e + 7)));
+        w.w8(e + 6, x as u8 & 0x3f);
+        w.w8(e + 7, y as u8);
+        move_textures(w, model, image, dx, dy);
+    }
+    0
+}
+fn move_textures(w: &mut impl Host, model: u32, image: u32, dx: u8, dy: u8) {
+    let t = w.r32(model + 0x34);
+    let (x, y) = (w.i16(image) as u32, w.i16(image + 2) as u32);
+    let shift = |w: &mut _, p: u32, by: u8| { let v = Host::r8(w, p); Host::w8(w, p, v.wrapping_add(by)); };
+    for k in 0..w.i16(t).max(0) as u32 {
+        let e = t + 4 + k * 16;
+        let kind = w.r8(e);
+        if kind != 4 && kind != 8 { continue; }
+        let uv = w.r32(e + 4);
+        if w.r32(uv + 16) == image {
+            let depth = w.u8(uv + 10);
+            let dx = ((dx as u32) << (2u32.wrapping_sub(depth) & 31)) as u8;
+            if kind == 8 { shift(w, e + 2, dx); shift(w, e + 3, dx); }
+            let blend = w.u8(uv + 11);
+            w.w16(uv + 6, draw::texture_page(depth, blend, x, y) as u16);
+            for c in 0..4 { shift(w, uv + c * 4, dx); shift(w, uv + c * 4 + 1, dy); }
+        }
+        let pal = w.r32(uv + 20);
+        if w.r32(pal) == image { let (px, py) = (w.u8(pal + 4).wrapping_add(x), w.u8(pal + 5).wrapping_add(y)); w.w16(uv + 2, draw::palette_id(px, py) as u16); }
+    }
+}
 /// Draw faces in file order. (0x800150d0)
 pub fn plain_order(w: &mut impl Host, m: u32) {
     let model = w.r32(m);
@@ -122,7 +166,7 @@ pub fn draw_model(w: &mut impl Host, m: u32, effect: u32) -> bool {
     let head = w.r32(model);
     let seen = if head >> 25 & 3 < 2 { project_flat(w, m) } else { project_3d(w, m) };
     if !seen { return false; }
-    w.call(0x8001_4888, &[model]); // bring its textures in
+    load_textures(w, model);
     w.w32(0x8007_e274, 0);
     if w.r32(model) & 0x2000_0000 == 0 { plain_order(w, m); } else {
         // Eight stored face orders, one for each eighth of a turn.

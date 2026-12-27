@@ -51,6 +51,64 @@ impl Regs {
 }
 struct GaveUp;
 impl Machine {
+    /// Bytes the original itself does not set reliably: it copies parts of structures it never
+    /// filled in, so they hold whatever the stack held before. Found by running the original
+    /// twice more with different junk in the unused stack and in every new frame. Leaves the machine as it was.
+    fn junk_bytes(&mut self, addr: u32, before: &Regs, j2: &[(u32, u8)], sp: u32) -> std::collections::HashSet<u32> {
+        let after = Regs::take(self);
+        let result: Vec<(u32, u8)> = j2.iter().map(|&(a, _)| (a, self.byte(a))).collect();
+        self.undo(j2);
+        let (io, dead) = (self.touched_io, ((sp & 0x1f_ffff) as usize - 0x2000)..(sp & 0x1f_ffff) as usize);
+        let stack = self.ram[dead.clone()].to_vec();
+        let runs = [0x11u8, 0xee].map(|fill| {
+            before.put(self);
+            self.sr &= !1;
+            self.ram[dead.clone()].fill(fill);
+            self.frame_fill = Some(fill);
+            self.journal = Some(vec![]);
+            self.trial = Some(self.cyc + 20_000_000);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_original(self, addr)));
+            self.trial = None;
+            self.frame_fill = None;
+            self.fault = None;
+            let j = self.journal.take().unwrap();
+            let e = self.effect(&j, sp);
+            self.undo(&j);
+            e
+        });
+        self.ram[dead].copy_from_slice(&stack);
+        self.undo(&result); // puts the kept result back
+        after.put(self);
+        self.touched_io = io;
+        let [x, y] = runs;
+        x.keys().chain(y.keys()).filter(|a| x.get(a) != y.get(a)).copied().collect()
+    }
+    /// Who wrote the first differing word in each version: (program counter, return address, byte).
+    fn who_wrote(&mut self, n: &Native, before: &Regs, j2: &[(u32, u8)], word: u32) -> String {
+        let after = Regs::take(self);
+        let result: Vec<(u32, u8)> = j2.iter().map(|&(a, _)| (a, self.byte(a))).collect();
+        self.undo(j2);
+        let io = self.touched_io;
+        let mut out = String::new();
+        for native in [true, false] {
+            before.put(self);
+            self.sr &= !1;
+            self.journal = Some(vec![]);
+            self.watch = Some((word, vec![]));
+            self.trial = Some(self.cyc + 20_000_000);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if native { (n.f)(self) } else { run_original(self, n.addr) }));
+            self.trial = None;
+            let list = self.watch.take().unwrap().1;
+            out += if native { "native writes" } else { " original writes" };
+            for (pc, ra, a) in list.iter().filter(|w| w.2 & 3 == word & 3).rev().take(4) { out += &format!(" {pc:x}<{ra:x}:{a:x}"); }
+            let j = self.journal.take().unwrap();
+            self.undo(&j);
+        }
+        self.undo(&result);
+        after.put(self);
+        self.touched_io = io;
+        out
+    }
     pub(crate) fn give_up_if_trial(&mut self) { if self.trial.is_some() { std::panic::resume_unwind(Box::new(GaveUp)); } }
 }
 
@@ -91,19 +149,23 @@ fn check(m: &mut Machine) {
             let j2 = m.journal.take().unwrap();
             let e2 = m.effect(&j2, sp);
             if m.touched_io { why += "original used hardware, native did not; "; }
+            let junk = if e1 == e2 { Default::default() } else { m.junk_bytes(addr, &before, &j2, sp) };
             // Pointers to temporary data on the stack may differ; the data is gone after the call.
             let mut old = HashMap::new();
             for &(a, v) in j1.iter().chain(&j2) { old.entry(a).or_insert(v); }
             let word = |e: &BTreeMap<u32, u8>, a: u32| (0..4).fold(0u32, |w, k| { let b = (a & !3) + k; w | (*e.get(&b).or(old.get(&b)).unwrap_or(&m.byte(b)) as u32) << (8 * k) });
             let temporary = |v: u32| { let (v, sp) = (v & 0x1fff_ffff, sp & 0x1fff_ffff); v < sp && v + 0x2000 > sp };
-            let differs = |a: &u32| !(temporary(word(&e1, *a)) && temporary(word(&e2, *a)));
+            let differs = |a: &u32| !junk.contains(a) && !(temporary(word(&e1, *a)) && temporary(word(&e2, *a)));
             let want: Vec<_> = e2.iter().filter(|(a, v)| e1.get(a) != Some(v) && differs(a)).take(4).collect();
+            let first = want.first().map(|w| *w.0);
             let extra: Vec<_> = e1.iter().filter(|(a, _)| !e2.contains_key(a) && differs(a)).take(4).collect();
             for (a, v) in want { why += &format!("[{a:x}] want {v:02x} got {:02x?}; ", e1.get(a)); }
-            for (a, v) in extra { why += &format!("[{a:x}] extra write {v:02x}; "); }
+            for (a, v) in &extra { why += &format!("[{a:x}] extra write {v:02x}; "); }
+            let first = first.or(extra.first().map(|w| *w.0));
             if n.returns && v1 != m.r[2] { why += &format!("v0 want {:x} got {v1:x}; ", m.r[2]); }
             // The transform matrix, offsets and screen distance stay set for later code.
             for k in (0..8).chain(24..27) { if g1.read_ctrl(k) != m.gte.read_ctrl(k) { why += &format!("gte{k} want {:x} got {:x}; ", m.gte.read_ctrl(k), g1.read_ctrl(k)); } }
+            if let (Some(a), true) = (first, STATS.with(|s| s.borrow()[&addr].first.is_none())) { why += &m.who_wrote(&n, &before, &j2, a); }
             m.sr = before.sr;
             m.next_tick = tick;
             m.touched_io |= outer_io;

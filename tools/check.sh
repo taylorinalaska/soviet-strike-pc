@@ -20,8 +20,9 @@ for f in glob.glob(sys.argv[1]+'/*.txt'):
             for k in range(3): e[k]+=int(m[3+k])
             e[3]=e[3] or m[6]
 for k,v in sorted(t.items()):
-    if v[2]: print(*k,'calls',v[0],'skipped',v[1],'BAD',v[2],v[3][:260])
+    if v[2]: print(*k,'calls',v[0],'skipped',v[1],'BAD',v[2],v[3][:700])
 print('never compared:',' '.join(k[1]+'@'+k[0] for k,v in sorted(t.items()) if v[0]==v[1]))
+print('compared fewer than 50 times:',' '.join('%s@%s=%d'%(k[1],k[0],v[0]-v[1]) for k,v in sorted(t.items()) if 0<v[0]-v[1]<50))
 ok=[k for k,v in t.items() if v[0]>v[1] and not v[2]]
 open('docs/checked.txt','w').write('\n'.join(sorted(k[0] for k in ok))+'\n')
 print(len(ok),'of',len(t),'functions compared and matching;',sum(v[0]-v[1] for v in t.values()),'calls compared')

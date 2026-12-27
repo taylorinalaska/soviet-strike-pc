@@ -190,6 +190,7 @@ impl Machine {
     fn note(&mut self, p: u32, n: u32) {
         for q in p..p + n {
             let old = if p < 0x80_0000 { self.ram[(q & 0x1f_ffff) as usize] } else if p & !0x3ff == 0x1f80_0000 { self.scratch[(q & 0x3ff) as usize] } else { self.touched_io = true; return };
+            if let Some((w, list)) = &mut self.watch { if q & 0x1f_fffc == *w & 0x1f_fffc { list.push((self.pc, self.r[31], q)); } }
             self.journal.as_mut().unwrap().push((if p < 0x80_0000 { q & 0x1f_ffff } else { q }, old));
         }
     }

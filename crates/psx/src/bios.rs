@@ -108,9 +108,9 @@ impl Machine {
     fn card(&mut self, class: u32, spec: u32) { self.bios.card_done = Some((self.cyc + 300_000, class, spec)); }
 
     pub(crate) fn bios_call(&mut self, table: u32) {
-        self.give_up_if_trial();
-        self.touched_io = true;
         let f = self.r[9] & 0xff;
+        // String and memory routines only touch RAM, so they can be compared and undone.
+        if !(table == 0xa0 && (0x15..=0x2e).contains(&f)) { self.give_up_if_trial(); self.touched_io = true; }
         let (a, b, c, d) = (self.r[4], self.r[5], self.r[6], self.r[7]);
         let ra = self.r[31];
         self.cyc += 20;

@@ -4,14 +4,17 @@
 pub mod host;
 pub mod clip;
 pub mod draw;
+pub mod effect;
 pub mod land;
 pub mod list;
 pub mod matrix;
 pub mod model;
 pub mod motion;
+pub mod nearest;
 pub mod object;
 pub mod pad;
 pub mod song;
+pub mod sweep;
 pub mod data;
 pub mod light;
 pub mod math;

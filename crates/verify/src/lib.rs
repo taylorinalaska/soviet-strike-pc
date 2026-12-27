@@ -50,12 +50,6 @@ mod pure {
     pub fn div(_: &mut impl Host, n: i32, d: i32) -> i32 { math::div(n, d) }
     pub fn sqrt(_: &mut impl Host, v: u32) -> u32 { math::sqrt(v) }
     pub fn line_visible(_: &mut impl Host, a: i32, b: i32, c: i32, d: i32) -> bool { clip::line_visible((a, b), (c, d), clip::SCREEN) }
-    pub fn closer(w: &mut impl Host, p: u32, q: u32) -> bool {
-        let (cx, cz) = (w.i32(0x8007_e748), w.i32(0x8007_e74c));
-        let mut d = |p: u32| { let o = w.r32(p); let v = w.vec(o + 0x2c); math::rough_distance(v[0], v[2], cx, cz) };
-        let (first, second) = (d(p), d(q));
-        second <= first
-    }
 }
 use strike::*;
 macro_rules! natives { ($($addr:literal $m:ident::$f:ident($($k:literal)*) $ret:literal;)*) => { &[$(Native {
@@ -71,7 +65,7 @@ pub const COMMON: &[Native] = natives! {
     0x8001832c pure::div_unsigned(0 1) true;
     0x80018384 pure::div(0 1) true;
     0x800182e0 pure::sqrt(0) true;
-    0x8003a680 pure::closer(0 1) true;
+    0x8003a680 nearest::closer(0 1) true;
     0x800436d8 land::map_layer(0 1 2) true;
     0x80043150 land::cell_centre(0 1 2) false;
     0x8001602c light::shade(0 1 2) true;
@@ -198,6 +192,23 @@ pub const COMMON: &[Native] = natives! {
     0x80031870 object::spin(0) true;
     0x80040934 object::animate(0 1 2) true;
     0x8003736c object::wrap16(0) true;
+    0x800334cc sweep::search_cell(0 1) true;
+    0x8003314c sweep::search(0) true;
+    0x8003239c sweep::hit_test(0) true;
+    0x8003a0d4 nearest::offer(0 1 2 3) false;
+    0x800498a0 nearest::offer_enemy(0) true;
+    0x8003a92c nearest::set_loudness(0) false;
+    0x8003a268 nearest::update() false;
+    0x800409c0 effect::think(0) true;
+    0x80040cf0 effect::travel(0) true;
+    0x800413b4 effect::draw(0) true;
+    0x8003aa9c object::attach_point(0 1 2 3 4) true;
+    0x8003ace8 object::attach_point_2(0 1 2 3 4) true;
+    0x8003638c object::draw_with_parts(0) true;
+    0x80014888 model::load_textures(0) true;
+    0x8003ce1c motion::step_forward(0 1 2 3) false;
+    0x800142ec list::ring_read(0 1 2) true;
+    0x8002650c list::next_message(0 1) true;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -216,4 +227,5 @@ pub const GAME: &[Native] = natives! {
     0x8009b7b0 land::ray_to_ground(0 1 2 3) true;
     0x8009bdf4 land::screen_to_ground(0 1 2) false;
     0x8009b608 motion::heading_between(0 1) true;
+    0x8009aa0c effect::light_ground(0 1 2) false;
 };

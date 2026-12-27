@@ -2,7 +2,7 @@
 //!
 //! An object can be a chain of parts. Each part points at its kind, whose first word is a
 //! four-letter name and whose words from +0x44 are methods.
-use crate::{host::Host, land, list, math::{self, mul}, matrix, motion};
+use crate::{host::Host, land, list, math::{self, mul}, matrix, model, motion, sweep};
 
 /// Next part of the same object.
 pub const PART: u32 = 8;
@@ -276,7 +276,7 @@ pub fn sweep(w: &mut impl Host, o: u32, from: u32, to: u32) {
     }
     w.w32(0x8007_e300, 0);
     w.w32(0x8007_e580, 0x8003_22b8);
-    w.call(0x8003_314c, &[1]);
+    sweep::search(w, 1);
     let other = w.r32(0x8007_e300);
     if other == 0 {
         if hit != 0 { w.call(0x8003_fab4, &[o]); }
@@ -294,7 +294,7 @@ pub fn sweep_against(w: &mut impl Host, o: u32) -> bool {
         let mover = w.r32(0x8007_e2d0);
         if w.r32(mover + CARRIER) == w.r32(o + CARRIER) { return false; }
         let mut part = o;
-        while part != 0 { if w.call(0x8003_239c, &[part]) != 0 { return true; } part = w.r32(part + PART); }
+        while part != 0 { if sweep::hit_test(w, part) != 0 { return true; } part = w.r32(part + PART); }
         false
     })
 }
@@ -424,3 +424,87 @@ pub fn animate(w: &mut impl Host, frame: u32, timer: u32, by: u32) -> u32 {
 }
 /// Wrap to 0..15. (0x8003736c)
 pub fn wrap16(_: &mut impl Host, v: u32) -> i32 { let v = v as i8; (if v < 0 { v.wrapping_add(16) } else if v > 15 { v - 16 } else { v }) as i32 }
+
+/// Attachment point `k` of an object's model, with two directions. (0x8003aa9c)
+///
+/// Points come in two groups; the second has one direction only. (0x8003ace8)
+pub fn attach_point(w: &mut impl Host, o: u32, k: u32, at: u32, way: u32, side: u32) -> bool { attach(w, o, k, [at, way, side], false) }
+pub fn attach_point_2(w: &mut impl Host, o: u32, k: u32, at: u32, way: u32, side: u32) -> bool { attach(w, o, k, [at, way, side], true) }
+fn attach(w: &mut impl Host, o: u32, k: u32, out: [u32; 3], second: bool) -> bool {
+    let m = model(w, o);
+    let t = if m == 0 { 0 } else { w.r32(m + 0x3c) };
+    let mut v = [[0; 3]; 3];
+    let mut found = false;
+    if t != 0 {
+        let first = w.u8(t + 1);
+        let n = if second { w.u8(t + 2).wrapping_sub(first) } else { first };
+        if k < n {
+            found = true;
+            let e = t + 4 + (if second { k + first } else { k }) * 4;
+            for i in 0..if second { 2 } else { 3 } {
+                let (list, shift) = if i == 0 { (0x28, 8) } else { (0x2c, 2) };
+                let p = w.r32(m + list) + w.u8(e + i) * 8 + 4;
+                v[i as usize] = [0, 2, 4].map(|c| w.i16(p + c) << shift);
+            }
+        }
+    }
+    for i in 0..3 { if i == 0 || out[i] != 0 { w.set_vec(out[i], v[i]); } }
+    found
+}
+/// Draw an object with its parts, furthest first: parts behind it, itself, then the rest. (0x8003638c)
+pub fn draw_with_parts(w: &mut impl Host, o: u32) -> u32 {
+    const PLACED_AT: u32 = 0x8008_38e4;
+    const VIEWS: u32 = 0x8008_3914;
+    const CENTRES: u32 = 0x8008_3b54;
+    /// Two groups of (parts, numbers).
+    const GROUPS: [(u32, u32); 2] = [(0x8008_3be4, 0x8008_3c44), (0x8008_3c14, 0x8008_3c74)];
+    const HIDDEN: u32 = 0x800_0000;
+    let d = w.r32(o + DATA);
+    let look = if d == 0 { 0 } else { w.r32(d + 0x10) };
+    let mut count = [0u32; 2];
+    let mut k = 0;
+    let mut part = w.r32(o + PART);
+    while part != 0 {
+        if w.r32(part + FLAGS) & HIDDEN == 0 {
+            let p = placed_model(w, part);
+            w.w32(PLACED_AT + k * 4, p);
+            if p != 0 && model(w, part) != 0 {
+                model::place_in_view(w, p, VIEWS + k * 0x30, CENTRES + k * 12);
+                let kind = w.r32(part + KIND);
+                let rotor = w.r32(kind) == u32::from_be_bytes(*b"ROTR");
+                let axis = if rotor { 1 } else { 2 };
+                let mut front = w.i32(VIEWS + k * 0x30 + axis * 12 + 8) < 0;
+                if !front && !rotor {
+                    let (y, high) = (w.i32(o + POS + 4), size(w, o, 2));
+                    front = y.wrapping_add(high) < w.i32(p + 0x2c);
+                }
+                let g = front as usize;
+                w.w32(GROUPS[g].0 + count[g] * 4, part);
+                w.w32(GROUPS[g].1 + count[g] * 4, k);
+                count[g] += 1;
+                k += 1;
+            }
+        }
+        part = w.r32(part + PART);
+    }
+    draw_group(w, GROUPS[0], count[0], look);
+    if w.r32(o + FLAGS) & HIDDEN == 0 {
+        let p = placed_model(w, o);
+        if p != 0 && model(w, o) != 0 { model::place_in_view(w, p, 0, 0); model::draw_model(w, p, look); }
+    }
+    draw_group(w, GROUPS[1], count[1], look);
+    return 0;
+
+    fn draw_group(w: &mut impl Host, g: (u32, u32), n: u32, look: u32) {
+        if n == 0 { return; }
+        w.call(0x8004_9690, &[g.0, g.1, n]); // sort by depth
+        for i in (0..n).rev() {
+            let k = w.r32(g.1 + i * 4);
+            w.call(0x8001_5330, &[VIEWS + k * 0x30, CENTRES + k * 12]);
+            let p = w.r32(PLACED_AT + k * 4);
+            model::draw_model(w, p, look);
+        }
+    }
+}
+/// The placed copy of an object's model, or 0.
+pub fn placed_model(w: &mut impl Host, o: u32) -> u32 { if kind_flags(w, o) & NO_MODEL == 0 && w.r32(o + FLAGS) & PLACED != 0 { w.r32(o + MODEL) } else { 0 } }
