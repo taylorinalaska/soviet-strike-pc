@@ -3,7 +3,7 @@ A function is taken if its doc comment ends with (0xADDRESS) and it takes the su
 import re, sys, os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 FEND = {'menu', 'pages', 'credits', 'saves', 'front'}  # their overlay addresses belong to the front end, listed without the top bit
-lib = os.path.join(root, 'crates/verify/src/lib.rs'); s = open(lib, encoding='utf8').read()
+lib = os.path.join(root, 'crates/strike/src/tables.rs'); s = open(lib, encoding='utf8').read()
 sym = open(os.path.join(root, 'docs/symbols.tsv'), encoding='utf8').read()
 tables = {'COMMON': [], 'GAME': [], 'FEND': []}
 for m in sys.argv[1:]:
@@ -17,7 +17,7 @@ for m in sys.argv[1:]:
         tables[t].append(f"    0x{a:08x} {m}::{name}({' '.join(map(str, range(n)))}) {'true' if ret else 'false'};\n")
         sym += f'{a:08x}\t{m}_{name}\n'
 for t, lines in tables.items():
-    i = s.index(f'pub const {t}: '); i = s.index('\n};\n', i) + 1
+    i = s.index(f'macro_rules! {t.lower()}_table '); i = s.index('\n} } }\n', i) + 1
     s = s[:i] + ''.join(lines) + s[i:]; print(t, len(lines))
 open(lib, 'w', encoding='utf8', newline='\n').write(s)
 open(os.path.join(root, 'docs/symbols.tsv'), 'w', encoding='utf8', newline='\n').write(sym)

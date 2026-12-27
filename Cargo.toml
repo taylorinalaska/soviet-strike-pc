@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/play", "crates/psx", "crates/strike", "crates/verify"]
+members = ["crates/chips", "crates/pc", "crates/play", "crates/psx", "crates/strike", "crates/verify"]
 [profile.release]
 debug = 1
 [profile.dev]

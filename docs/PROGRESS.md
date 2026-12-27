@@ -20,9 +20,20 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 
 - PSX video timing used by the reference machine: 59.8 frames per second. The game's own frame rate varies with load.
 
+## Crates
+- `strike`: the game, plain Rust, reached through the `Host` trait. tables.rs lists which function stands for which original address.
+- `pc`: the PC game (`soviet-strike.exe`) and `pcrun.exe`, the same without a window. Its `Host` has memory, a clock, controls and files,
+  and no console processor or BIOS.
+- `chips`: graphics chip, sound chip, transform unit and disc images in software. Used by `pc` and by the reference machine.
+- `psx`, `verify`, `play`: the reference machine, the comparison with the original, and a window for it. Only for checking.
+
 ## How to work
 - Build: `. tools/env.sh; cargo build --release` (bash)
-- Play the current state: `target/release/play.exe .` (`--state states/m1_fly.st` starts in mission 1, `--native` uses native code)
+- Play the PC game: `target/release/soviet-strike.exe .` (needs only `rom/`; saves go to `saves/`)
+- The same without a window, scripted: `target/release/pcrun.exe . <last frame> <screenshot every> <out dir> "<frame>:<hex buttons>,..."`,
+  env `SAVES=`, `POKE=`. It always starts cold. `bash tools/play_all.sh` plays 33 stretches in about a minute and a half; look at its pictures too.
+- `python -I tools/gaps.py`: functions that the original's data points to and the PC game lacks (should print nothing)
+- Play on the reference machine: `target/release/play.exe .` (`--state states/m1_fly.st` starts in mission 1, `--native` uses native code)
 - Headless: `target/release/run.exe . <last frame> <screenshot every> <out dir> "<frame>:<hex buttons>,..."`
   with env `LOAD=`, `SAVE=`, `TRACE=1`, `CDLOG=1`, `NATIVE=check|use` (check = compare every call with the original)
 - Button bits: 0 select, 3 start, 4 up, 5 right, 6 down, 7 left, 8 L2, 9 R2, 10 L1, 11 R1, 12 triangle, 13 circle, 14 cross, 15 square
@@ -35,7 +46,7 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 
 ## Porting a function
 1. Write it in `crates/strike` as plain Rust, with the original address in its doc comment.
-2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/verify/src/lib.rs` (address, module::function(argument numbers),
+2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/strike/src/tables.rs` (address, module::function(argument numbers),
    is the result checked) and the names to docs/symbols.tsv. Both overlays share their addresses, so the front end's functions are listed
    without the top bit (0009xxxx); its modules are named in `FEND` in that script.
 3. Run `bash tools/check.sh` (ten to twenty minutes). It plays 49 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
@@ -61,7 +72,7 @@ the harness's return address, and the unused word after a message table's end ma
 - [x] Drawing library and picture decoder native, equal in every pixel of every call compared
 - [x] Sound library native, chip equal after every call compared; `main` native (checked by a cold start)
 - [ ] Verification over all missions
-- [ ] Game runs without the reference machine
+- [x] Game runs without the reference machine (`pc` crate)
 - [ ] PC features: resolutions, widescreen, settings, key binding
 - [ ] Later: mods, editor
 
@@ -81,15 +92,22 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- Still original: only the console's library for interrupts, the wait for the vertical blank (8005c430), its callbacks, timers and
-  pads, and the disc start and stop inside files.rs. Every function of the game itself has a native version, `main` included
-  (program.rs). Next: let native play run its own frame loop (vertical blank, timer and pads from the PC) instead of the machine's
-  interrupts; then the machine can go.
+- Next: finish missions (win, fly home, next campaign, ending), in both versions, and compare.
+- The PC game (crates/pc) runs with no original code: menus, films, saves, pause screen, all five campaigns flying and fighting.
+  From a cold start its intro and menu pictures equal native play on the reference machine (0.0 to 0.7 of 255 mean difference); in flight
+  both drift apart slowly because frames end at slightly other moments. Loudness per 5 seconds follows it too.
+- Time in the PC game: the game's own work takes none. Waiting for the vertical blank moves the clock to the next one (59.8 a second);
+  reading the frame counter moves it by 32 samples, so loops that poll it get on. Sound is made sample by sample as the clock moves.
+- The PC game still keeps the original's memory layout: 2 MB of bytes with the original's addresses, filled from the program file on the
+  user's disc, and calls through addresses. That keeps it comparable. Real Rust data and file formats replace it step by step later.
+- Scripts that jump the helicopter about (`goto`) outrun the loading of ground textures in mission 4: scrambled tiles. The original
+  does the same. With an open call from Nick, the pause screen waits on its bare map until a button is pressed; so does the original.
 - Sound library (soundchip.rs: chip, sound memory; voices.rs: banks, voices, tick) is native. It reaches the chip through
-  `Host::sound_read`, `sound_write`, `sound_send` and `sound_take`; the chip itself is still psx/spu.rs, which a PC version keeps as
+  `Host::sound_read`, `sound_write`, `sound_send` and `sound_take`; the chip itself is chips/spu.rs, which the PC game keeps as
   its mixer. `NATIVE=draw` compares it too: chip registers, all sound memory, every voice, written memory and result, with the chip
   held still meanwhile. `OLDSOUND=1` brings the original back in native play. In native play sending takes no time and what is
   called when it is done is called from inside `send`, so state must be set before sending (movie.rs `sent`, driver.rs `load_speech`).
+- Three small ones for recordings (silence, hear, set_disc_loudness) were never reached by a comparison; they are only read against the original.
 - Left out of the sound library because the game cannot reach it: the player of note sequences, its own clock, echo set-up, sliding
   volumes and pans.
 - Drawing library (screen.rs) and picture decoder (pictures.rs) are native. They reach the graphics chip through `Host::screen_send`,
@@ -104,7 +122,7 @@ the harness's return address, and the unused word after a message table's end ma
   73 small ones not reached by any test (all translated; progress.py lists all as "still original").
 - While a long function runs again with interrupts, what interrupts call is now compared too; before, it was silently left out.
 - Functions in docs/replaced.txt have no counterpart: native code does their work in another way (disc access, film streaming, speech
-  clips, credits music, memory card). The ones that act on the machine directly are listed as `DIRECT` in crates/verify/src/lib.rs and run
+  clips, credits music, memory card). The ones that act on the machine directly are listed as `DIRECT` in crates/strike/src/tables.rs and run
   only in native play, not while comparing.
 - Films (movie.rs, decoder.rs), story films in missions 1 and 4, and the intro play natively and look the same as the original's.
 - Speech clips and credits music (recording.rs) are decoded to samples at once. Loudness over 2-second stretches follows the original's.
@@ -126,7 +144,7 @@ the harness's return address, and the unused word after a message table's end ma
 - Then mission code that no stretch reaches yet (finishing a mission, events that change routes and weapons).
 - Native functions that never ran in the tests are listed first by check.sh. They are not counted as done.
 - A result dropped by native code does not show in the comparison, because during a trial calls go to the original. Return
-  values are compared for every function that has one; keep it that way (`true` in the tables of crates/verify/src/lib.rs).
+  values are compared for every function that has one; keep it that way (`true` in crates/strike/src/tables.rs).
 - Calls to the sound library, video decoder, disc and random numbers are recorded, not run, during a comparison. What they
   would answer is made up (`imitate`), so branches that depend on the answer are only checked one way.
 - Unset value in the original: a vehicle that moves but has nothing to turn to (jets in mission 4) steers by a heading it never

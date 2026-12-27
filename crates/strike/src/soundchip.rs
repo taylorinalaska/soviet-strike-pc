@@ -262,6 +262,25 @@ pub fn set_volume(w: &mut impl Host, t: u32) {
         }
     }
 }
+/// No sound at all. (0x800611d8)
+pub fn silence(w: &mut impl Host, on: u32) { match on & 0xff { 0 => change(w, CONTROL, 0, 0x4000), 1 => change(w, CONTROL, 0x4000, 0), _ => {} } }
+/// Whether sound from the disc (0) or outside (1) is heard (0) or gets an echo (1). (0x80061268)
+pub fn hear(w: &mut impl Host, which: u32, what: u32, on: u32) {
+    let flag = match (which & 0xff, what & 0xff) { (0, 0) => 1, (0, 1) => 4, (1, 0) => 2, (1, 1) => 8, _ => return };
+    change(w, CONTROL, flag, if on & 0xff != 0 { flag } else { 0 });
+}
+/// Volume of sound from the disc (0) or outside (1), to 127. (0x800612fc)
+pub fn set_disc_loudness(w: &mut impl Host, which: u32, left: u32, right: u32) {
+    let reg = match which & 0xff { 0 => 0xd8, 1 => 0xda, _ => return };
+    for (side, v) in [left, right].into_iter().enumerate() { w.sound_write(reg + side as u32, ((v as i16 as i32).min(0x7f) * 0x7fff / 0x7f) as u16); }
+}
+/// Volumes for playing the disc: everything as well, if it was off. The drive's own mixer keeps left and right apart. (0x80070640)
+pub fn usual_disc_loudness(w: &mut impl Host) -> u32 {
+    if w.sound_read(0xdc) == 0 && w.sound_read(0xdd) == 0 { for r in [VOLUME, VOLUME + 1] { w.sound_write(r, 0x3fff); } }
+    for r in [0xd8, 0xd9] { w.sound_write(r, 0x3fff); }
+    w.sound_write(CONTROL, 0xc001);
+    0
+}
 /// (0x80061218)
 pub fn set_loudness(w: &mut impl Host, left: u32, right: u32) {
     for (side, v) in [left, right].into_iter().enumerate() { w.sound_write(VOLUME + side as u32, v.wrapping_mul(0x81) as u16 & 0x7fff); }

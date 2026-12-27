@@ -5,10 +5,8 @@ pub mod compare;
 pub mod bus;
 pub mod cd;
 pub mod cpu;
-pub mod gpu;
-pub mod gte;
 pub mod mdec;
-pub mod spu;
+pub use chips::{gpu, gte, spu};
 
 pub const CPU_HZ: u64 = 33_868_800;
 pub const LINES: u64 = 263;

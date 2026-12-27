@@ -1,0 +1,77 @@
+//! Play without a window, as fast as possible: pcrun <project dir> <last frame> <picture every n frames, 0 never> <out dir> "<frame>:<hex buttons>,..."
+//! The scripts are those of the reference machine's run.exe. SAVES= is the folder of saved games (else <out dir>/saves).
+//! POKE="frame:addr[.size]=value,..." (hex; `*addr` follows a pointer) forces situations; goto=KIND/use/n moves the helicopter to an object.
+use pc::Pc;
+use std::{fs, path::{Path, PathBuf}};
+use strike::host::Host;
+fn main() { pc::on_big_stack(play) }
+fn play() {
+    let a: Vec<String> = std::env::args().collect();
+    let root = PathBuf::from(&a[1]);
+    let frames: u64 = a[2].parse().unwrap();
+    let every: u64 = a.get(3).map_or(0, |s| s.parse().unwrap());
+    let out = PathBuf::from(a.get(4).map_or("shots", |s| s.as_str()));
+    let pairs = |s: &str| -> Vec<(u64, String)> { s.split(',').filter(|k| !k.is_empty()).map(|k| { let (f, b) = k.split_once(':').unwrap(); (f.parse().unwrap(), b.to_string()) }).collect() };
+    let keys: Vec<(u64, u16)> = pairs(a.get(5).map_or("", |s| s)).into_iter().map(|(f, b)| (f, u16::from_str_radix(&b, 16).unwrap())).collect();
+    let pokes = pairs(&std::env::var("POKE").unwrap_or_default());
+    fs::create_dir_all(&out).unwrap();
+    let saves = std::env::var("SAVES").map_or(out.join("saves"), PathBuf::from);
+    let mut pc = Pc::new(pc::open_disc(&root).unwrap(), saves).unwrap();
+    let t = std::time::Instant::now();
+    let dir = out.clone();
+    let heard = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let all = heard.clone();
+    pc.run(move |p| {
+        all.borrow_mut().append(&mut p.audio);
+        if every > 0 && p.frame % every == 0 { shot(p, &dir.join(format!("f{:06}.png", p.frame))); }
+        p.pad = keys.iter().rev().find(|k| k.0 <= p.frame).map_or(0, |k| k.1);
+        let now = p.frame;
+        for (_, c) in pokes.iter().filter(|c| c.0 == now) { poke(p, c); }
+        p.frame < frames
+    });
+    shot(&pc, &out.join("last.png"));
+    fs::write(out.join("ram.bin"), &pc.ram).unwrap();
+    let wav = heard.take();
+    println!("frame {} in {:.1?}, loud samples {}, prims {:?}", pc.frame, t.elapsed(), wav.iter().filter(|s: &&[i16; 2]| s[0].unsigned_abs() > 200).count(), pc.gpu.counts);
+    let mut w = vec![]; let n = (wav.len() * 4) as u32;
+    w.extend(b"RIFF"); w.extend((n + 36).to_le_bytes()); w.extend(b"WAVEfmt "); w.extend([16, 0, 0, 0, 1, 0, 2, 0]);
+    w.extend(44100u32.to_le_bytes()); w.extend(176400u32.to_le_bytes()); w.extend([4, 0, 16, 0]); w.extend(b"data"); w.extend(n.to_le_bytes());
+    for s in wav { w.extend(s[0].to_le_bytes()); w.extend(s[1].to_le_bytes()); }
+    fs::write(out.join("audio.wav"), w).unwrap();
+}
+/// Objects in the two id tables: address, kind, description flags, position.
+fn objects(m: &Pc) -> Vec<(u32, String, u32, [u32; 3])> {
+    let r = |a: u32| u32::from_le_bytes(m.ram[(a & 0x1f_fffc) as usize..][..4].try_into().unwrap());
+    let ram = |a: u32| a >= 0x8001_0000 && a < 0x8020_0000 && a & 3 == 0;
+    let (perm, temp) = (r(0x8007_e158), r(0x8007_e15c));
+    let mut list: Vec<u32> = (0..r(perm)).map(|k| r(perm + 4 + k * 4)).collect();
+    list.extend((0..r(temp + 4)).filter(|k| r(temp + 16 + k * 8) != !0).map(|k| r(temp + 20 + k * 8)));
+    list.into_iter().filter(|o| ram(*o) && ram(r(o + 12)) && ram(r(o + 16))).map(|o| {
+        let kind = r(r(o + 12)).to_be_bytes().map(|b| if b.is_ascii_graphic() { b as char } else { '.' }).iter().collect();
+        (o, kind, r(r(o + 16) + 0x20), [r(o + 0x2c), r(o + 0x30), r(o + 0x34)])
+    }).collect()
+}
+fn poke(m: &mut Pc, c: &str) {
+    let (what, v) = c.split_once('=').unwrap();
+    if what == "goto" {
+        let mut v = v.split('/');
+        let (kind, want, n) = (v.next().unwrap(), v.next().unwrap().parse::<u32>().unwrap(), v.next().map_or(0, |n| n.parse().unwrap()));
+        let Some((o, _, _, p)) = objects(m).into_iter().filter(|o| o.1 == kind && o.2 >> 29 == want).nth(n) else { println!("no {c}"); return };
+        println!("frame {}: to {kind} {o:08x}", m.frame);
+        m.w32(0x8008_3684, p[0]);
+        m.w32(0x8008_3688, p[1] + 0x4_0000);
+        m.w32(0x8008_368c, p[2]);
+        for k in 0..3 { m.w32(0x8008_36b8 + k * 4, 0); } // stop
+        return;
+    }
+    let (what, size) = what.split_once('.').unwrap_or((what, "4"));
+    let hex = |s: &str| u32::from_str_radix(s, 16).unwrap();
+    let a = match what.strip_prefix('*') { Some(p) => m.r32(hex(p)), None => hex(what) };
+    match size { "1" => m.w8(a, hex(v) as u8), "2" => m.w16(a, hex(v) as u16), _ => m.w32(a, hex(v)) }
+}
+fn shot(p: &Pc, to: &Path) {
+    let (w, h, d) = p.gpu.picture();
+    let mut e = png::Encoder::new(fs::File::create(to).unwrap(), w as u32, h as u32);
+    e.set_color(png::ColorType::Rgb); e.set_depth(png::BitDepth::Eight);
+    e.write_header().unwrap().write_image_data(&d).unwrap();
+}

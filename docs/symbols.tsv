@@ -1297,3 +1297,7 @@
 80060870	program_start_transforms
 8005fd98	program_television
 8004ee58	program_speech_room
+800611d8	soundchip_silence
+80061268	soundchip_hear
+800612fc	soundchip_set_disc_loudness
+80070640	soundchip_usual_disc_loudness

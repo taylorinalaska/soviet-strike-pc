@@ -1,0 +1,19 @@
+[package]
+name = "pc"
+version = "0.1.0"
+edition = "2021"
+description = "Soviet Strike for PC: the native game with its own clock, controls, picture and sound. No console processor or BIOS."
+default-run = "soviet-strike"
+[dependencies]
+chips = { path = "../chips" }
+strike = { path = "../strike" }
+minifb = { version = "0.28", default-features = false }
+cpal = "0.15"
+gilrs = "0.11"
+png = "0.17"
+[[bin]]
+name = "soviet-strike"
+path = "src/main.rs"
+[[bin]]
+name = "pcrun"
+path = "src/bin/pcrun.rs"
