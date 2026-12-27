@@ -47,7 +47,7 @@ impl Machine {
     }
     /// Call a function the way the game would: the native replacement if there is one.
     pub fn call_any(&mut self, addr: u32, args: &[u32]) -> u32 {
-        let native = if self.trial.is_some() { None } else { self.hooks.get(&addr).copied() };
+        let native = if self.trial.is_some() && self.recorded.is_none() { None } else { self.hooks.get(&addr).copied() };
         let Some(h) = native else { return self.call_guest(addr, args) };
         for (i, a) in args.iter().take(4).enumerate() { self.r[4 + i] = *a; }
         self.hook_addr = addr;

@@ -40,6 +40,10 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
 5. Also play it with `NATIVE=use` and compare pictures.
 
+Functions that reach the graphics library are compared with the library replaced by a recorder (`LIBRARY` and `imitate` in
+crates/verify/src/lib.rs): the order of calls, their arguments, and the full contents of every drawing list and uploaded
+picture must match. Add functions there when something is still "skipped" or never compared.
+
 What the comparison ignores: dead stack, bytes the original leaves unset (found by rerunning it with junk in new stack frames),
 the harness's return address, and the unused word after a message table's end mark.
 
@@ -59,8 +63,9 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Biggest per-frame parts left:
-  terrain drawing (80098d00, 8009831c, 80098840, 8009a3cc), main object drawing (80046804, 800489b0), camera (800444c0, 800450d0,
-  80043758), displays (800376b0, 800374ac, 80038570), mission scripts (8002af3c, 80028d68, 80028ec0), weapons (8004c154),
-  people and vehicle logic, sound commands (80024dcc, 8002534c, 80026b5c), then the front end.
+- `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Ground drawing, choice of visible
+  objects, object updates, following camera and map streaming decisions are native. Biggest per-frame parts left:
+  displays (800376b0, 800374ac, 80038570, 80038828), effect sequences (80041b9c), mission scripts (8002af3c, 80028d68, 80028ec0),
+  weapons (8004c154), people and vehicle logic, sound commands (80024dcc, 8002534c, 80026b5c), ground texture decoding
+  (80039988, 80039d04, 8004b290), frame flip (80011a40), then the front end.
 - Not compared yet: plain_colour, blocked, detach (never called in the tests); letting passengers off; missions 2 to 5.

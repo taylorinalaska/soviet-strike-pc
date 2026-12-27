@@ -77,6 +77,10 @@ pub struct Machine {
     /// Debugging: writes to this RAM word are listed as (program counter, return address, value).
     #[serde(skip)]
     pub watch: Option<(u32, Vec<(u32, u32, u32)>)>,
+    /// While set, graphics library calls are recorded here instead of being run:
+    /// (function, arguments, hash of the data they point at).
+    #[serde(skip)]
+    pub recorded: Option<Vec<(u32, [u32; 4], u64)>>,
     #[serde(skip)]
     pub trace: Option<std::collections::HashMap<u32, u64>>,
 }
@@ -96,7 +100,7 @@ impl Machine {
             ram, scratch: vec![0; 1024], gte: Default::default(), gpu: gpu::Gpu::new(), spu: spu::Spu::new(),
             cd: cd::Cd::new(disc), mdec: Default::default(), dma: Default::default(), timers: Default::default(),
             istat: 0, imask: 0, cyc: 0, next_tick: 0, next_line: LINE_CYC, next_sample: 768, line: 0, frame: 0,
-            bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false, trial: None, frame_fill: None, watch: None,
+            bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false, trial: None, frame_fill: None, watch: None, recorded: None,
         }
     }
     pub(crate) fn note_sr(&mut self) { if self.sr_log.len() == 12 { self.sr_log.pop_front(); } self.sr_log.push_back((self.cyc, self.pc, self.r[31], self.sr)); }

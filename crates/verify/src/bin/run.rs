@@ -23,7 +23,7 @@ fn main() {
     if let Ok(p) = std::env::var("LOAD") { m.load(&fs::read(p).unwrap()).unwrap(); }
     if std::env::var("TRACE").is_ok() { m.trace = Some(Default::default()); }
     match std::env::var("NATIVE").as_deref() {
-        Ok("check") => { psx::compare::ignore_unused(verify::after_end_mark); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); }
+        Ok("check") => { psx::compare::ignore_unused(verify::after_end_mark); m.record_library(verify::LIBRARY, verify::imitate); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); }
         Ok("use") => { m.install(verify::COMMON); m.install(verify::GAME); }
         _ => {}
     }

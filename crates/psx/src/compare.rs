@@ -12,13 +12,31 @@ pub struct Native { pub addr: u32, pub name: &'static str, pub f: Hook, pub retu
 thread_local! {
     static TABLE: RefCell<HashMap<u32, Native>> = Default::default();
     static UNUSED: std::cell::Cell<Option<fn(&Machine, u32) -> bool>> = const { std::cell::Cell::new(None) };
+    static LIBRARY: std::cell::Cell<Option<fn(&mut Machine, u32) -> u64>> = const { std::cell::Cell::new(None) };
     static STATS: RefCell<BTreeMap<u32, Stat>> = Default::default();
 }
 /// Tell the comparison which RAM addresses hold values that are written but never read.
 pub fn ignore_unused(f: fn(&Machine, u32) -> bool) { UNUSED.with(|u| u.set(Some(f))); }
 pub fn stats() -> BTreeMap<u32, Stat> { STATS.with(|s| s.borrow().clone()) }
 
+/// Record a library call, or run it when nothing is recording.
+fn library(m: &mut Machine) {
+    let addr = m.hook_addr;
+    if m.recorded.is_none() { return run_original(m, addr); }
+    let a = [m.r[4], m.r[5], m.r[6], m.r[7]];
+    m.r[2] = 0;
+    let hash = LIBRARY.with(|l| l.get()).map_or(0, |f| f(m, addr));
+    m.recorded.as_mut().unwrap().push((addr, a, hash));
+}
+
 impl Machine {
+    /// Functions that reach the hardware. When a native function uses them, both versions are also
+    /// run with these recorded, and the recordings compared. `imitate` does what later code relies
+    /// on, sets v0, and returns a hash of the arguments that count and the data they point at.
+    pub fn record_library(&mut self, list: &[u32], imitate: fn(&mut Machine, u32) -> u64) {
+        LIBRARY.with(|l| l.set(Some(imitate)));
+        for a in list { self.hooks.insert(*a, library); }
+    }
     /// Replace original functions with native ones, without checking.
     pub fn install(&mut self, list: &[Native]) { for n in list { self.hooks.insert(n.addr, n.f); } }
     /// Check every call: the original's result is kept, the native one is only compared.
@@ -130,18 +148,19 @@ fn check(m: &mut Machine) {
     m.trial = Some(m.cyc + 20_000_000);
     let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (n.f)(m)));
     m.trial = None;
-    let j1 = m.journal.take().unwrap();
-    let (e1, v1, g1) = (m.effect(&j1, sp), m.r[2], m.gte.clone());
-    m.undo(&j1);
+    let one = Trial::take(m, sp);
+    m.undo(&one.j);
     before.put(m);
     let mut why = String::new();
     let mut skipped = false;
     match done {
         Err(e) if e.is::<GaveUp>() => {
-            // Hardware work: let it run for real, with interrupts, keeping any outer journal.
+            // Hardware work: compare with the library recorded, then let the original run for real,
+            // with interrupts, keeping any outer journal.
+            skipped = match recorded_check(m, &n, &before, sp) { Some(w) => { why = w; false } None => true };
+            before.put(m);
             (m.next_tick, m.journal, m.touched_io) = (tick, outer, true);
             run_original(m, addr);
-            skipped = true;
         }
         Err(e) => std::panic::resume_unwind(e),
         Ok(()) => {
@@ -150,26 +169,8 @@ fn check(m: &mut Machine) {
             m.touched_io = false;
             run_original(m, addr);
             let j2 = m.journal.take().unwrap();
-            let e2 = m.effect(&j2, sp);
             if m.touched_io { why += "original used hardware, native did not; "; }
-            let junk = if e1 == e2 { Default::default() } else { m.junk_bytes(addr, &before, &j2, sp) };
-            // Pointers to temporary data on the stack may differ; the data is gone after the call.
-            let mut old = HashMap::new();
-            for &(a, v) in j1.iter().chain(&j2) { old.entry(a).or_insert(v); }
-            let word = |e: &BTreeMap<u32, u8>, a: u32| (0..4).fold(0u32, |w, k| { let b = (a & !3) + k; w | (*e.get(&b).or(old.get(&b)).unwrap_or(&m.byte(b)) as u32) << (8 * k) });
-            let temporary = |v: u32| { let (v, sp) = (v & 0x1fff_ffff, sp & 0x1fff_ffff); v < sp && v + 0x2000 > sp };
-            // The harness's own return address is not a value the game ever sees.
-            let differs = |a: &u32| !junk.contains(a) && word(&e2, *a) != crate::cpu::STOP && !UNUSED.with(|f| f.get().is_some_and(|f| f(m, *a))) && !(temporary(word(&e1, *a)) && temporary(word(&e2, *a)));
-            let want: Vec<_> = e2.iter().filter(|(a, v)| e1.get(a) != Some(v) && differs(a)).take(4).collect();
-            let first = want.first().map(|w| *w.0);
-            let extra: Vec<_> = e1.iter().filter(|(a, _)| !e2.contains_key(a) && differs(a)).take(4).collect();
-            for (a, v) in want { why += &format!("[{a:x}] want {v:02x} got {:02x?}; ", e1.get(a)); }
-            for (a, v) in &extra { why += &format!("[{a:x}] extra write {v:02x}; "); }
-            let first = first.or(extra.first().map(|w| *w.0));
-            if n.returns && v1 != m.r[2] { why += &format!("v0 want {:x} got {v1:x}; ", m.r[2]); }
-            // The transform matrix, offsets and screen distance stay set for later code.
-            for k in (0..8).chain(24..27) { if g1.read_ctrl(k) != m.gte.read_ctrl(k) { why += &format!("gte{k} want {:x} got {:x}; ", m.gte.read_ctrl(k), g1.read_ctrl(k)); } }
-            if let (Some(a), true) = (first, STATS.with(|s| s.borrow()[&addr].first.is_none())) { why += &m.who_wrote(&n, &before, &j2, a); }
+            why += &verdict(m, &n, &before, &one, &j2);
             m.sr = before.sr;
             m.next_tick = tick;
             m.touched_io |= outer_io;
@@ -183,6 +184,65 @@ fn check(m: &mut Machine) {
         s.skipped += skipped as u64;
         if !why.is_empty() { s.bad += 1; if s.first.is_none() { s.first = Some(format!("args {:x} {:x} {:x} {:x}: {why}", r[4], r[5], r[6], r[7])); } }
     });
+}
+/// What a trial run of the native version did.
+struct Trial { j: Vec<(u32, u8)>, e: BTreeMap<u32, u8>, v: u32, g: crate::gte::Gte }
+impl Trial { fn take(m: &mut Machine, sp: u32) -> Trial { let j = m.journal.take().unwrap(); Trial { e: m.effect(&j, sp), j, v: m.r[2], g: m.gte.clone() } } }
+
+/// Differences between a native trial and the original, which has just run and left journal `j2`.
+fn verdict(m: &mut Machine, n: &Native, before: &Regs, one: &Trial, j2: &[(u32, u8)]) -> String {
+    let sp = before.r[29];
+    let e2 = m.effect(j2, sp);
+    let mut why = String::new();
+    let junk = if one.e == e2 { Default::default() } else { m.junk_bytes(n.addr, before, j2, sp) };
+    // Pointers to temporary data on the stack may differ; the data is gone after the call.
+    let mut old = HashMap::new();
+    for &(a, v) in one.j.iter().chain(j2) { old.entry(a).or_insert(v); }
+    let word = |e: &BTreeMap<u32, u8>, a: u32| (0..4).fold(0u32, |w, k| { let b = (a & !3) + k; w | (*e.get(&b).or(old.get(&b)).unwrap_or(&m.byte(b)) as u32) << (8 * k) });
+    let temporary = |v: u32| { let (v, sp) = (v & 0x1fff_ffff, sp & 0x1fff_ffff); v < sp && v + 0x2000 > sp };
+    // The harness's own return address is not a value the game ever sees.
+    let differs = |a: &u32| !junk.contains(a) && word(&e2, *a) != crate::cpu::STOP && !UNUSED.with(|f| f.get().is_some_and(|f| f(m, *a))) && !(temporary(word(&one.e, *a)) && temporary(word(&e2, *a)));
+    let want: Vec<_> = e2.iter().filter(|(a, v)| one.e.get(a) != Some(v) && differs(a)).take(4).collect();
+    let first = want.first().map(|w| *w.0);
+    let extra: Vec<_> = one.e.iter().filter(|(a, _)| !e2.contains_key(a) && differs(a)).take(4).collect();
+    for (a, v) in want { why += &format!("[{a:x}] want {v:02x} got {:02x?}; ", one.e.get(a)); }
+    for (a, v) in &extra { why += &format!("[{a:x}] extra write {v:02x}; "); }
+    let first = first.or(extra.first().map(|w| *w.0));
+    if n.returns && one.v != m.r[2] { why += &format!("v0 want {:x} got {:x}; ", m.r[2], one.v); }
+    // The transform matrix, offsets and screen distance stay set for later code.
+    for k in (0..8).chain(24..27) { if one.g.read_ctrl(k) != m.gte.read_ctrl(k) { why += &format!("gte{k} want {:x} got {:x}; ", m.gte.read_ctrl(k), one.g.read_ctrl(k)); } }
+    if let (Some(a), true) = (first, STATS.with(|s| s.borrow()[&n.addr].first.is_none())) { why += &m.who_wrote(n, before, j2, a); }
+    why
+}
+/// Compare with library calls recorded. Leaves memory as it was; None if that was not enough.
+fn recorded_check(m: &mut Machine, n: &Native, before: &Regs, sp: u32) -> Option<String> {
+    let io = m.touched_io;
+    let run = |m: &mut Machine, native: bool| {
+        before.put(m);
+        m.sr &= !1;
+        m.next_tick = u64::MAX;
+        m.recorded = Some(vec![]);
+        m.journal = Some(vec![]);
+        m.trial = Some(m.cyc + 40_000_000);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if native { (n.f)(m) } else { run_original(m, n.addr) }));
+        m.trial = None;
+        if let Err(e) = r { if !e.is::<GaveUp>() { std::panic::resume_unwind(e); } let j = m.journal.take().unwrap(); m.undo(&j); m.recorded = None; return None; }
+        Some((Trial::take(m, sp), m.recorded.clone().unwrap()))
+    };
+    let result = (|| {
+        let (one, calls1) = run(m, true)?;
+        m.undo(&one.j);
+        let (two, calls2) = run(m, false)?;
+        let mut why = String::new();
+        if let Some(k) = (0..calls1.len().max(calls2.len())).find(|&k| calls1.get(k).map(|c| (c.0, c.2)) != calls2.get(k).map(|c| (c.0, c.2))) { why += &format!("library call {k}: want {:x?} got {:x?}; ", calls2.get(k), calls1.get(k)); }
+        why += &verdict(m, n, before, &one, &two.j);
+        m.undo(&two.j);
+        Some(why)
+    })();
+    m.recorded = None;
+    m.touched_io = io;
+    before.put(m);
+    result
 }
 fn run_original(m: &mut Machine, addr: u32) {
     let a = [m.r[4], m.r[5], m.r[6], m.r[7]];

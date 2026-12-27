@@ -12,6 +12,57 @@ pub fn slot(w: &mut impl Host) -> u32 { let p = w.r32(NEXT); w.add(NEXT, SLOT); 
 /// Count a finished shape, and draw the buffer early if it is full. (0x80013778 flushes)
 pub fn done(w: &mut impl Host) { if w.add(USED, 1) >= w.i32(LIMIT) { w.call(0x8001_3778, &[]); } }
 
+/// Wait for the graphics chip, adding the leftover work to a counter.
+fn sync(w: &mut impl Host) {
+    let lost = if w.r32(FLIP) == 0 { 0x8007_e520 } else { 0x8007_e738 };
+    let n = w.call(0x8005_d5ec, &[1]);
+    w.add(lost, n as i32);
+    w.call(0x8005_d5ec, &[0]);
+    while w.r32(FLIP) != 0 { w.call(0x8005_c430, &[0]); }
+}
+/// Screen waiting to be shown.
+const FLIP: u32 = 0x8007_e634;
+/// Send the filled buffer to be drawn and start the other one. (0x80013778)
+pub fn flush(w: &mut impl Host) {
+    const WHICH: u32 = 0x8007_e6e0;
+    const ORDER: u32 = 0x8007_e1f8;
+    const PAUSED: u32 = 0x8007_def8;
+    /// For each buffer: last slot used, start, and head of the drawing list.
+    const LAST: u32 = 0x8007_e1fc;
+    const START: u32 = 0x8007_e704;
+    const HEAD: u32 = 0x8007_e798;
+    if w.i32(USED) <= 0 { return; }
+    if w.r32(PAUSED) != 0 { while w.r32(PAUSED) != 0 { sync(w); } return; }
+    w.add(NEXT, -SLOT);
+    sync(w);
+    let (p, order, k) = (w.r32(NEXT), w.r32(ORDER), w.r32(WHICH) * 4);
+    w.w32(USED, 0);
+    w.bits(p, 0, 0xff_ffff);
+    let first = w.r32(START + k);
+    w.w32(LAST + k, p);
+    w.w32(HEAD + k, first);
+    w.call(0x8005_db50, &[order]);
+    let which = 1u32.wrapping_sub(w.r32(WHICH));
+    let k = which * 4;
+    let first = w.r32(START + k);
+    w.w32(WHICH, which);
+    w.w32(ORDER, HEAD + k);
+    w.w32(NEXT, first);
+    w.call(0x8005_da58, &[HEAD + k, 2]);
+    let p = { let k = w.r32(WHICH) * 4; w.r32(LAST + k) };
+    w.bits(p, 0xff_ffff, p + SLOT as u32 & 0xff_ffff);
+}
+/// Outline of a rectangle given as blend_rect takes it. (0x80013c7c)
+pub fn outline(w: &mut impl Host, colour: u32, r: u32) {
+    let p = slot(w);
+    w.w8(p + 3, 7);
+    w.w32(p + 4, colour | 0x4c00_0000);
+    w.w32(p + 0x1c, 0x5555_5555);
+    let (at, size) = (w.r32(r), w.r32(r + 4));
+    for (k, v) in [0, size & 0xffff, size, size & 0xffff_0000, 0].into_iter().enumerate() { w.w32(p + 8 + k as u32 * 4, at.wrapping_add(v)); }
+    done(w);
+}
+
 /// See-through rectangle; size is packed height and width. (0x80013e5c)
 pub fn blend_rect(w: &mut impl Host, colour: u32, r: u32) {
     let p = slot(w);

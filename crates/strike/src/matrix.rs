@@ -131,7 +131,7 @@ pub fn get_row(w: &mut impl Host, m: u32, k: u32, out: u32) { let p = row(w, m, 
 pub fn copy(w: &mut impl Host, from: u32, to: u32) { crate::list::copy(w, from, to, 12) }
 
 /// Screen distance and centre.
-fn lens(w: &mut impl Host, cy: i32) { let h = w.r32(0x8007_e570); w.gte_ctl(26, h); w.gte_ctl(24, 0xa0 << 16); w.gte_ctl(25, (cy as u32) << 16); }
+pub fn lens(w: &mut impl Host, cy: i32) { let h = w.r32(0x8007_e570); w.gte_ctl(26, h); w.gte_ctl(24, 0xa0 << 16); w.gte_ctl(25, (cy as u32) << 16); }
 /// Screen x, y, depth and size of a world point. (0x80017008)
 pub fn project(w: &mut impl Host, p: u32, out: u32) {
     let (v, c) = (w.vec(p), w.vec(0x8009_2f0c));

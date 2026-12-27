@@ -29,6 +29,12 @@ fn evict(w: &mut impl Host, page: u32) {
     let owner = w.r32(page + 20);
     if state & 8 == 0 { w.w32(LOADED + owner * 8, 0); w.add(LOADED + owner * 8 + 4, 1); } else { w.w32(GROUND + (owner & 0x1f | owner >> 3 & 0x3e0) * 4, 0xffff_0000); }
 }
+/// Page already holding the texture of a map cell, or 0.
+pub fn ground_at(w: &mut impl Host, col: u32, row: u32) -> u32 {
+    let v = w.r32(GROUND + (col >> 1 & 0x1f | (row >> 1 & 0x1f) << 5) * 4);
+    if v >> 16 == 0xffff || v & 0xffff != col >> 1 & 0xff | (row >> 1 & 0xff) << 8 { return 0; }
+    w.r32(0x8007_e610) + (v >> 16) * 24 + 20
+}
 /// Page holding a ground texture; the caller fills it if it is new. (0x80035d0c)
 pub fn ground_page(w: &mut impl Host, x: u32, y: u32) -> u32 {
     let class = w.r32(0x8007_e610);

@@ -302,6 +302,18 @@ pub const COMMON: &[Native] = natives! {
     0x80046450 flight::last_part(0) true;
     0x80046474 flight::take_last_part(0) true;
     0x8003d100 flight::angles_between(0 1 2) false;
+    0x80013778 draw::flush() false;
+    0x80013c7c draw::outline(0 1) false;
+    0x80048430 view::list_seen() false;
+    0x800489b0 view::collect(0 1 2 3) false;
+    0x8003b658 view::drop_models(0) true;
+    0x80046804 view::update_objects() false;
+    0x8001a130 view::set_length(0 1) false;
+    0x800444c0 view::follow() false;
+    0x80043758 view::choose_blocks(0) false;
+    0x800440a8 view::stream(0 1 2) true;
+    0x80036328 view::new_texture_frame() false;
+    0x800450d0 ground::prepare_textures() false;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -321,6 +333,19 @@ pub const GAME: &[Native] = natives! {
     0x8009bdf4 land::screen_to_ground(0 1 2) false;
     0x8009b608 motion::heading_between(0 1) true;
     0x8009aa0c effect::light_ground(0 1 2) false;
+    0x8009831c ground::find_view() false;
+    0x80098840 ground::list_patches() false;
+    0x80098d00 ground::draw() false;
+    0x80099f38 ground::cell_height(0 1) true;
+    0x8009a04c ground::reload_blocks() false;
+    0x8009a24c ground::fade_light() false;
+    0x8009a310 ground::find_centre() true;
+    0x8009a3cc ground::move_window(0 1) false;
+    0x8009a80c ground::reload_cell(0 1) false;
+    0x8009a8b8 ground::highest(0 1 2) true;
+    0x8009b228 ground::slope(0 1 2) true;
+    0x8009b34c ground::side_lengths(0 1 2 3 4) false;
+    0x8009b714 ground::seen_offset(0 1) true;
 };
 /// Messages are tables of (key, value) ended by a zero key, sent through a ring buffer and two
 /// work buffers. The value beside the zero key is whatever was on the caller's stack.
@@ -333,4 +358,46 @@ pub fn after_end_mark(m: &Machine, a: u32) -> bool {
     // The ring wraps, so the word before its first one is its last.
     let key = if word == ring & 0x1f_ffff { ring + size - 4 } else { 0x8000_0000 | word - 4 };
     (inside(ring, size) || inside(r(0x8007_e5ac), 0x200) || inside(r(0x8007_e778), 0x200)) && r(key) == 0
+}
+
+/// Graphics library functions that are recorded instead of run during a comparison:
+/// VSync, DrawSync, ClearImage, LoadImage, StoreImage, MoveImage, ClearOTagR, DrawOTag and the screen settings.
+/// Also the game's own start of decoding a ground texture, which feeds the video decoder.
+pub const LIBRARY: &[u32] = &[0x80039988, 0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x8005d878, 0x8005d8dc, 0x8005da58, 0x8005db50, 0x8005dcc0, 0x8005dbc4, 0x8005d550];
+/// Stand in for a library call: do what the game waits for, and hash what it would send.
+pub fn imitate(m: &mut Machine, f: u32) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    let (a, b, c) = (m.r[4], m.r[5], m.r[6]);
+    // Rectangles may be on the stack, so they count by content.
+    match f {
+        0x8005_d780 | 0x8005_d814 | 0x8005_d878 | 0x8005_d8dc => { (m.ram_r32(a), m.ram_r32(a + 4)).hash(&mut h); (b, if matches!(f, 0x8005_d780 | 0x8005_d8dc) { c } else { 0 }).hash(&mut h); }
+        0x8005_da58 => (a, b).hash(&mut h),
+        0x8003_9988 => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..10 { m.ram_r32(b + k * 4).hash(&mut h); } }
+        _ => a.hash(&mut h),
+    }
+    match f {
+        // The screen switch that the vertical blank interrupt would do.
+        0x8005_c430 => m.write32(0x8007_e634, 0),
+        0x8005_da58 => {
+            for k in 1..b { m.write32(a + k * 4, a + k * 4 - 4 & 0xff_ffff); }
+            m.write32(a, 0x7_c5a8);
+            m.r[2] = a;
+        }
+        0x8005_db50 => {
+            let mut p = a & 0x1f_ffff;
+            for _ in 0..20_000 {
+                let tag = m.ram_r32(0x8000_0000 | p);
+                for k in 0..=tag >> 24 { m.ram_r32(0x8000_0000 | (p + k * 4 & 0x1f_fffc)).hash(&mut h); }
+                if tag & 0xff_ffff == 0xff_ffff { break; }
+                p = tag & 0x1f_fffc;
+            }
+        }
+        0x8005_d814 => {
+            let size = m.ram_r32(a + 4);
+            for k in 0..((size & 0xffff) * (size >> 16) / 2).min(0x4_0000) { m.ram_r32(b + k * 4 & !3).hash(&mut h); }
+        }
+        _ => {}
+    }
+    h.finish()
 }
