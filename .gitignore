@@ -9,3 +9,12 @@
 .claude/
 /settings.txt
 /soviet-strike.log
+# Nothing of the original game, wherever it is put.
+*.bin
+*.cue
+*.iso
+*.img
+*.chd
+*.OVL
+*.st
+*.sav
