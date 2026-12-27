@@ -2,6 +2,9 @@
 //!
 //! Time passes only when the game waits (`wait_frame`, or a look at the frame counter); its own work takes none. A frame is
 //! 566,239 ticks of the console's clock, a sample 768. At the end of each frame `each` shows the picture and reads the controls.
+pub mod options;
+pub mod render;
+pub mod settings;
 use chips::{disc::Disc, gpu::Gpu, gte::Gte, spu::Spu};
 use std::{collections::VecDeque, path::PathBuf, rc::Rc};
 use strike::{files, host::{Arg, Host, Ret}, math::Tables, *};
@@ -48,6 +51,10 @@ pub struct Pc {
     on_sound: u32,
     seed: u32,
     pub saves: PathBuf,
+    /// Extra picture on each side for wide screens, in the original's pixels.
+    pub margin: i32,
+    /// Unrounded places of corners, each with the packed corner it belongs to, by word of memory.
+    exact: Vec<(u32, [f32; 3])>,
     /// Work at the end of each frame; false closes the game.
     each: Option<EachFrame>,
 }
@@ -69,7 +76,7 @@ impl Pc {
     pub fn new(disc: Disc, saves: PathBuf) -> Result<Pc, String> {
         let mut pc = Pc { ram: vec![0; 0x20_0000], scratch: vec![0; 1024], sp: 0, gte: Gte::default(), gpu: Gpu::new(), spu: Spu::new(), disc, tables: None, clock: 0,
             next_sample: TICKS_PER_SAMPLE, next_frame: 240 * 2153, frame: 0, audio: vec![], clip: VecDeque::new(), decoded: VecDeque::new(), pad: 0, pads_at: None, pads_on: false,
-            on_frame: 0, on_sound: 0, seed: 0, saves, each: None };
+            on_frame: 0, on_sound: 0, seed: 0, saves, margin: 0, exact: vec![], each: None };
         let (at, size) = pc.find_file(PROGRAM).ok_or(format!("{PROGRAM} is not on the disc"))?;
         let exe = pc.bytes((at - LEAD_IN) as u64, size);
         let word = |o: usize| u32::from_le_bytes(exe[o..o + 4].try_into().unwrap());
@@ -90,6 +97,8 @@ impl Pc {
         let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| program::run(self)));
         if let Err(e) = end { if !e.is::<Closed>() { std::panic::resume_unwind(e); } }
     }
+    /// A whole file of the disc.
+    pub fn file(&mut self, path: &str) -> Option<Vec<u8>> { self.find_file(path).map(|(at, n)| self.bytes((at - LEAD_IN) as u64, n)) }
     fn bytes(&self, at: u64, n: u32) -> Vec<u8> {
         let mut v = Vec::with_capacity(n as usize);
         while v.len() < n as usize {
@@ -198,6 +207,34 @@ impl Host for Pc {
     fn decoded(&mut self) -> &mut VecDeque<u8> { &mut self.decoded }
     fn interrupt(&mut self, f: u32) { self.call(f, &[]); }
     fn screen_send(&mut self, words: &[u32]) { for v in words { self.gpu.gp0(*v); } self.gpu.take_cost(); }
+    fn screen_shape(&mut self, at: u32, n: u32) {
+        let words: Vec<u32> = (0..n).map(|k| self.r32(at + k * 4)).collect();
+        if self.gpu.record.is_none() { return self.screen_send(&words); }
+        let first = (at as usize & 0x1f_ffff) / 4;
+        let mut fine = std::mem::take(&mut self.gpu.record.as_mut().unwrap().fine);
+        fine.clear();
+        for (k, v) in words.iter().enumerate() {
+            // Used once, so that an old place never fits a new shape by chance.
+            let e = self.exact.get_mut(first + k).map(std::mem::take).filter(|e| e.0 == *v && e.1[2] >= 1.0);
+            let near = |e: &(u32, [f32; 3])| (e.1[0] - *v as i16 as f32).abs() <= 2.0 && (e.1[1] - (*v >> 16) as i16 as f32).abs() <= 2.0;
+            fine.push(e.filter(near).map(|e| e.1));
+        }
+        self.gpu.record.as_mut().unwrap().fine = fine;
+        self.screen_send(&words);
+        self.gpu.record.as_mut().unwrap().fine.clear();
+    }
+    fn exact(&mut self, reg: usize) -> [f32; 3] { self.gte.exact[reg - 12] }
+    fn note(&mut self, at: u32, place: [f32; 3]) {
+        if self.gpu.record.is_none() { return; }
+        if self.exact.is_empty() { self.exact = vec![Default::default(); self.ram.len() / 4]; }
+        let v = self.r32(at);
+        self.exact[(at as usize & 0x1f_ffff) / 4] = (v, place);
+    }
+    fn noted(&mut self, at: u32) -> [f32; 3] {
+        let v = self.r32(at);
+        self.exact.get((at as usize & 0x1f_ffff) / 4).filter(|e| e.0 == v).map_or([0.0; 3], |e| e.1)
+    }
+    fn margin(&mut self) -> i32 { self.margin }
     fn screen_control(&mut self, word: u32) { self.gpu.gp1(word) }
     fn screen_take(&mut self) -> u32 { self.gpu.read() }
     fn random(&mut self) -> u32 { self.seed = self.seed.wrapping_mul(0x41c6_4e6d).wrapping_add(0x3039); self.seed >> 16 & 0x7fff }

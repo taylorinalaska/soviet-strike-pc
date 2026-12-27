@@ -44,6 +44,33 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 - Pick what to port next: `python -I tools/coverage.py game shots/tg/trace.tsv`. Count what is done: `python -I tools/progress.py`
 - Format tests: `cargo test --release -p strike -- --include-ignored`
 
+## The PC game's picture, window and settings
+- The software chip still draws the original 320 x 240 picture (picture setting "Original"; also what tests compare). For the sharp picture
+  `chips::gpu::Record` notes every shape, copy and texture change in order, and `pc/src/render.rs` draws them again with the graphics card (wgpu)
+  at the window's resolution. Each of the game's two pictures in video memory, at (0,0) and (0,240), has a fine twin.
+- The original rounds corners to whole pixels. `Host::exact`, `note` and `noted` carry the unrounded place and the depth of a corner from the transform
+  unit to the drawing command, by its address in memory. Only shapes in the world have a depth, so it also tells them from the flat ones (HUD, menus).
+- Wide picture: `Host::margin` is the extra picture on each side in original pixels, 0 on the reference machine. `ground::find_view`, `list_patches` and
+  `matrix::project_all` use it, so more ground and objects are drawn. Flat things stay in the middle 4:3 part; plain rectangles over the whole width are widened.
+- `FINE=1920x1080e pcrun.exe ...` draws with the graphics card without a window and saves gNNNNNN.png beside the original fNNNNNN.png.
+  `FINE=960x720 bash tools/play_all.sh shots/allfine; python tools/fine_check.py shots/allfine` compares both over all stretches.
+  Result: 1736 pictures, average difference 5.96 of 255 (texture detail that the original skips), worst 16 x 16 block 20; the worst ones were looked at and are right.
+- `soviet-strike.exe`: the game runs on its own thread at 59.8 frames a second, the window's thread draws. `--window` starts in a window, `--frames n` measures.
+  F10 or Escape: options (options.rs, drawn with the game's fonts). F11 or Alt+Enter: full screen. `settings.txt` beside `rom/` (settings.rs) holds everything.
+- `tools/window.ps1` starts the real window, sends it keys and photographs what the screen really shows there. `GAME_ARGS="--window --frames 2100"`
+  adds arguments. Judge a change of the window by the photograph AND shots/window.txt (frames played and shown): one alone misled here.
+- Lessons about showing the picture, on a laptop with an Intel UHD (the screen is connected to it) and a GTX 1650:
+  - Drawn on the NVIDIA card, a window stood still for half a second about once a second (about half of the frames shown), with DirectX and
+    Vulkan and in every present mode; full screen was fine. So `find_card` takes the card that the window's screen is connected to (`card_of_screen`).
+    The Intel one needs 5.3 ms a frame at 1920x1080 with smooth edges, the NVIDIA one 1.5.
+  - The Intel card's Vulkan reports success and shows a white window. So DirectX 12 comes first.
+  - The library makes a new swap chain for every size, and Windows refused it on F11, often for seconds. So DirectX goes through the composition
+    (`Dx12SwapchainKind::DxgiFromVisual`); `View::ready` still asks again if a set-up is refused.
+  - Now, in a window and in full screen, with flight, pause screen and repeated F11: 2067 to 2097 of 2101 frames shown, 1199 of 1201 undisturbed.
+- Opaque flat pictures that reach the edge (pause map, menu background) blacken a wide picture beside them (`Renderer::beside`).
+- Not done: PC texts instead of "Press X" and "Memory Card"; HUD at the edges of a wide picture. Not tried: a gamepad, a second screen (moving the window to a screen of another card keeps the first card),
+  computers with other graphics cards, sound by ear.
+
 ## Porting a function
 1. Write it in `crates/strike` as plain Rust, with the original address in its doc comment.
 2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/strike/src/tables.rs` (address, module::function(argument numbers),
@@ -95,7 +122,7 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- Next: win campaigns by really doing their missions (so far they are marked as done), then PC features.
+- Next: win campaigns by really doing their missions (so far they are marked as done); more PC features (see the list above).
 - Ends of a campaign, played in both versions with the same result: won (landing at home, news film, next campaign and its password), the
   ending film after the fifth and back to the first, lost by a failed objective (a spoken message or a news film, then the same campaign
   again). Passengers get off at a zone of their kind. For tests `POKE=` knows `win` (all counters 0), `lose=k` and `home`.

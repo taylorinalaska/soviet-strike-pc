@@ -7,7 +7,10 @@ default-run = "soviet-strike"
 [dependencies]
 chips = { path = "../chips" }
 strike = { path = "../strike" }
-minifb = { version = "0.28", default-features = false }
+winit = "0.30"
+wgpu = { version = "31", default-features = false, features = ["dx12", "vulkan", "wgsl", "std"] }
+pollster = "1"
+log = "0.4"
 cpal = "0.15"
 gilrs = "0.11"
 png = "0.17"

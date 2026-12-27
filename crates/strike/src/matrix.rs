@@ -160,6 +160,7 @@ fn project_all(w: &mut impl Host, m: u32, pts: u32, view: Option<u32>, screen: u
     use_matrix(w, m, m + 0x24, 8);
     lens(w, -0x78);
     let mut any = 0;
+    let margin = w.margin();
     for k in 0..n {
         let (xy, z) = (w.r32(pts + k * 8), w.r32(pts + k * 8 + 4));
         put(w, xy, z);
@@ -168,13 +169,15 @@ fn project_all(w: &mut impl Host, m: u32, pts: u32, view: Option<u32>, screen: u
         let (x, y) = (s as i16 as i32, -(s >> 16));
         w.w16(screen + k * 8, x as u16);
         w.w16(screen + k * 8 + 2, y as u16);
+        let e = w.exact(14);
+        w.note(screen + k * 8, [e[0], -e[1], e[2]]);
         if let Some(v) = view {
             let z = w.gte_get(27);
             w.w16(screen + k * 8 + 4, z as u16);
             let r = result(w);
             w.set_vec(v + k * 12, r);
         }
-        let f = ((x as u32 <= 320 << 16) as u8) << 5 | ((y as u32 <= 240 << 16) as u8) << 4;
+        let f = (((x + margin) as u32 <= 320 << 16) as u8) << 5 | ((y as u32 <= 240 << 16) as u8) << 4;
         any |= f;
         w.w8(flags + k, f);
     }

@@ -22,7 +22,27 @@ fn play() {
     let dir = out.clone();
     let heard = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
     let all = heard.clone();
+    // FINE=1920x1080[e][p] also draws with the graphics card at that size (e smooth edges, p smooth pictures) and takes those pictures.
+    let mut fine = std::env::var("FINE").ok().map(|s| {
+        let n = s.trim_end_matches(['e', 'p']);
+        let (w, h) = n.split_once('x').unwrap();
+        let look = pc::render::Look { width: w.parse().unwrap(), height: h.parse().unwrap(), edges: s.contains('e'), pictures: s.contains('p') };
+        pc.margin = look.margin();
+        pc.gpu.record = Some(Default::default());
+        let card = pc::render::find_card(&pc::render::instance(None), None, std::env::var("CARD").ok().as_deref()).unwrap();
+        println!("card {:?}", card.get_info());
+        pc::render::Renderer::new(&card, look).unwrap()
+    });
+    let mut spent = std::time::Duration::ZERO;
     pc.run(move |p| {
+        if let Some(r) = &mut fine {
+            let t = std::time::Instant::now();
+            r.draw(&std::mem::take(&mut p.gpu.record.as_mut().unwrap().events));
+            r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            spent += t.elapsed();
+            if every > 0 && p.frame % every == 0 { if let Some((0, y, false)) = p.gpu.shown() { let l = r.look(); save(&dir.join(format!("g{:06}.png", p.frame)), l.width as usize, l.height as usize, &r.grab((y / 240) as usize)); } }
+            if p.frame + 1 == frames { println!("drawing took {:.2} ms a frame", spent.as_secs_f64() * 1000.0 / frames as f64); }
+        }
         all.borrow_mut().append(&mut p.audio);
         if every > 0 && p.frame % every == 0 { shot(p, &dir.join(format!("f{:06}.png", p.frame))); }
         p.pad = keys.iter().rev().find(|k| k.0 <= p.frame).map_or(0, |k| k.1);
@@ -92,7 +112,10 @@ fn poke(m: &mut Pc, c: &str) {
 }
 fn shot(p: &Pc, to: &Path) {
     let (w, h, d) = p.gpu.picture();
+    save(to, w, h, &d);
+}
+fn save(to: &Path, w: usize, h: usize, d: &[u8]) {
     let mut e = png::Encoder::new(fs::File::create(to).unwrap(), w as u32, h as u32);
     e.set_color(png::ColorType::Rgb); e.set_depth(png::BitDepth::Eight);
-    e.write_header().unwrap().write_image_data(&d).unwrap();
+    e.write_header().unwrap().write_image_data(d).unwrap();
 }

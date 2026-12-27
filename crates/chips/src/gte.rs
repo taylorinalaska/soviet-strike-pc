@@ -5,6 +5,9 @@ pub struct Gte {
     mac: [i32; 4], lzcs: u32,
     rt: [[i16; 3]; 3], tr: [i32; 3], l: [[i16; 3]; 3], bk: [i32; 3], lc: [[i16; 3]; 3], fc: [i32; 3],
     ofx: i32, ofy: i32, h: u16, dqa: i16, dqb: i32, zsf3: i16, zsf4: i16, flag: u32,
+    /// The screen places again, unrounded, with their depth in map units.
+    #[serde(skip)]
+    pub exact: [[f32; 3]; 3],
 }
 fn lo(v: u32) -> i16 { v as i16 }
 fn hi(v: u32) -> i16 { (v >> 16) as i16 }
@@ -140,6 +143,12 @@ impl Gte {
         if !(-0x400..=0x3ff).contains(&x) { self.flag |= 1 << 14; }
         if !(-0x400..=0x3ff).contains(&y) { self.flag |= 1 << 13; }
         self.sxy = [self.sxy[1], self.sxy[2], [x.clamp(-0x400, 0x3ff) as i16, y.clamp(-0x400, 0x3ff) as i16]];
+        let exact = {
+            let [a, b, c] = [0, 1, 2].map(|r| self.tr[r] as f64 + (0..3).map(|j| self.rt[r][j] as f64 * v[j] as f64).sum::<f64>() / 4096.0);
+            let k = h as f64 / c.max(1.0);
+            [(self.ofx as f64 / 65536.0 + a * k) as f32, (self.ofy as f64 / 65536.0 + b * k) as f32, c as f32]
+        };
+        self.exact = [self.exact[1], self.exact[2], exact];
         if last {
             let d = self.mac0(q * self.dqa as i64 + self.dqb as i64) >> 12;
             if !(0..=0x1000).contains(&d) { self.flag |= 1 << 12; }

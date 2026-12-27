@@ -94,18 +94,14 @@ pub fn empty_list(w: &mut impl Host, list: u32, n: u32) -> u32 {
     w.w32(list, LAST);
     list
 }
-fn send(w: &mut impl Host, p: u32, n: u32) {
-    let words: Vec<u32> = (0..n).map(|k| w.r32(p + 4 + k * 4)).collect();
-    w.screen_send(&words);
-}
 /// Draw one shape. (0x8005daf0)
-pub fn draw_one(w: &mut impl Host, p: u32) { let n = w.r8(p + 3) as u32; send(w, p, n); }
+pub fn draw_one(w: &mut impl Host, p: u32) { let n = w.r8(p + 3) as u32; w.screen_shape(p + 4, n); }
 /// Draw a list: each entry has the place of the next (24 bits) and its number of words. (0x8005db50)
 pub fn draw_list(w: &mut impl Host, list: u32) {
     let mut p = list;
     loop {
         let head = w.r32(p);
-        send(w, p, head >> 24);
+        w.screen_shape(p + 4, head >> 24);
         if head & 0x80_0000 != 0 { break; }
         p = head & 0xff_ffff | 0x8000_0000;
     }

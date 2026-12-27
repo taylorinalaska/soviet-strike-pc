@@ -152,6 +152,7 @@ pub fn draw(w: &mut impl Host, o: u32) -> u32 {
     w.w32(p + 0x24, right | bottom);
     let r = w.push(0x38);
     matrix::project(w, o + POS, r + 0x10);
+    let exact = w.exact(14);
     let (x, y, scale) = (w.r32(r + 0x10), w.r32(r + 0x14), w.r32(r + 0x1c));
     w.pop(0x38);
     let sized = |v: u32| v.wrapping_mul(scale).wrapping_add(0x8000);
@@ -165,6 +166,12 @@ pub fn draw(w: &mut impl Host, o: u32) -> u32 {
     let y0 = (y << 16).wrapping_sub(dy) & 0xffff_0000;
     let y1 = y0.wrapping_add(high) & 0xffff_0000;
     for (at, v) in [(8, x0 | y0), (0x10, x1 | y0), (0x18, x0 | y1), (0x20, x1 | y1)] { w.w32(p + at, v); }
+    let k = scale as f32 / 65536.0;
+    let (mut wide, high) = ((size & 0xffff) as f32 * k, (size >> 16) as f32 * k);
+    let (mut dx, dy) = if foot & 0xffff == 0 { (wide / 2.0, high) } else { ((foot & 0xffff) as f32 * k, (foot >> 16) as f32 * k) };
+    if w.r32(a + 32) == 1 { wide = -wide; dx = -dx; }
+    let (x0, y0) = (exact[0] - dx, exact[1] - dy);
+    for (at, x, y) in [(8, x0, y0), (0x10, x0 + wide, y0), (0x18, x0, y0 + high), (0x20, x0 + wide, y0 + high)] { w.note(p + at, [x, y, exact[2]]); }
     draw::done(w);
     0
 }

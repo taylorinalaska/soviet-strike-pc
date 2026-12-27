@@ -158,6 +158,7 @@ pub fn draw(w: &mut impl Host, o: u32) -> u32 {
     w.w32(p + 0x24, u1 | v1);
     let s = w.push(0x40);
     matrix::project(w, o + POS, s + 0x18);
+    let exact = w.exact(14);
     let (x, y, near) = (w.i32(s + 0x18), w.i32(s + 0x1c), w.i32(s + 0x24));
     w.pop(0x40);
     let mut scale = w.i32(o + 0x98).min(0x1_0000);
@@ -172,6 +173,10 @@ pub fn draw(w: &mut impl Host, o: u32) -> u32 {
     let top = (y << 16).wrapping_sub(mul(ay, k)) as u32 & 0xffff_0000;
     let bottom = (y << 16).wrapping_add(mul((size.wrapping_sub(anchor) & 0xffff_0000) as i32, k)) as u32 & 0xffff_0000;
     for (o, v) in [(8, left | top), (16, right | top), (24, left | bottom), (32, right | bottom)] { w.w32(p + o, v); }
+    let k = k as f32 / 65536.0;
+    let (ax, ay, wide, high) = (ax as f32, (ay >> 16) as f32, (size & 0xffff) as f32, (size >> 16) as f32);
+    let (left, right, top, bottom) = (exact[0] - ax * k, exact[0] + (wide - ax) * k, exact[1] - ay * k, exact[1] + (high - ay) * k);
+    for (o, x, y) in [(8, left, top), (16, right, top), (24, left, bottom), (32, right, bottom)] { w.note(p + o, [x, y, exact[2]]); }
     draw::done(w);
     0
 }

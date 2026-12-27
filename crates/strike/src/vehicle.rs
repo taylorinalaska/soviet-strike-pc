@@ -369,7 +369,7 @@ pub fn ground_shadow(w: &mut impl Host, o: u32, m: u32) {
         let p = draw::slot(w);
         w.w8(p + 3, 5);
         w.w32(p + 4, 0x2a00_0000);
-        for (n, c) in [0, 1, 3, 2].into_iter().enumerate() { let v = w.r32(r + 0x40 + c * 8); w.w32(p + 8 + n as u32 * 4, v); }
+        for (n, c) in [0, 1, 3, 2].into_iter().enumerate() { let v = w.r32(r + 0x40 + c * 8); w.w32(p + 8 + n as u32 * 4, v); let e = w.noted(r + 0x40 + c * 8); w.note(p + 8 + n as u32 * 4, e); }
         draw::done(w);
     }
     w.pop(0xf8);

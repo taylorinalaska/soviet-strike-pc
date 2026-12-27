@@ -1,72 +1,412 @@
-//! Soviet Strike for PC. soviet-strike.exe [folder with the disc, or the current one] [--frames n]
-//! Esc quits.
+//! Soviet Strike for PC. soviet-strike.exe [folder with the disc, or the current one] [--frames n] [--window]
+//!
+//! The game runs on a thread of its own at its own pace. This one has the window: it draws what the game drew since last time, and
+//! keeps the keys. F10 or Escape opens the options, Alt+Enter or F11 switches full screen.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use minifb::{Key, Scale, ScaleMode, Window, WindowOptions};
-use pc::Pc;
-use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use chips::gpu::{Event, Record};
+use pc::{options::{Options, Press, Then}, render::{self, Look, Renderer, Source}, settings::Settings, Pc};
+use std::{collections::{HashSet, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex}, time::{Duration, Instant}};
+use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::{ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
+    keyboard::{KeyCode, PhysicalKey}, window::{Fullscreen, Window, WindowId}};
 
-type Error = Box<dyn std::error::Error>;
-const KEYS: [(Key, u16); 18] = [
-    (Key::Up, 1 << 4), (Key::Right, 1 << 5), (Key::Down, 1 << 6), (Key::Left, 1 << 7),
-    (Key::Enter, 1 << 3), (Key::Tab, 1), (Key::RightShift, 1), (Key::Space, 1 << 14), (Key::Z, 1 << 14),
-    (Key::X, 1 << 13), (Key::C, 1 << 15), (Key::V, 1 << 12), (Key::Q, 1 << 10), (Key::E, 1 << 11),
-    (Key::Key1, 1 << 8), (Key::Key3, 1 << 9), (Key::A, 1 << 10), (Key::D, 1 << 11),
-];
+type Error = Box<dyn std::error::Error + Send + Sync>;
+type Sound = Arc<Mutex<VecDeque<[i16; 2]>>>;
 /// Longest wait of sound for the speakers, in samples (a tenth of a second and a bit).
 const SOUND_AHEAD: usize = 6000;
 
-fn main() {
-    pc::on_big_stack(|| {
-        let a: Vec<String> = std::env::args().skip(1).collect();
-        let root = a.first().filter(|s| !s.starts_with("--")).map_or(PathBuf::from("."), PathBuf::from);
-        let limit = a.iter().position(|x| x == "--frames").and_then(|i| a.get(i + 1)).and_then(|s| s.parse().ok());
-        if let Err(e) = play(root, limit) { eprintln!("{e}"); std::process::exit(1); }
-    });
+/// What is on the screen: nothing, one of the game's two pictures, or bytes (width, height, RGB).
+#[derive(Default)]
+enum Shown { #[default] Black, Fine(usize), Bytes(usize, usize, Vec<u8>) }
+/// Between the two threads.
+#[derive(Default)]
+struct Shared {
+    events: Vec<Event>,
+    shown: Shown,
+    /// Buttons down now, extra picture on each side, whether the fine picture is wanted.
+    pad: u16,
+    margin: i32,
+    sharp: bool,
+    stopped: bool,
+    closing: bool,
+    fonts: Option<[Vec<u8>; 2]>,
+    failed: Option<String>,
+    frames: u64,
 }
-fn play(root: PathBuf, limit: Option<u64>) -> Result<(), Error> {
-    let mut pc = Pc::new(pc::open_disc(&root)?, root.join("saves"))?;
-    let mut win = Window::new("Soviet Strike", 960, 720, WindowOptions { resize: true, scale: Scale::X1, scale_mode: ScaleMode::AspectRatioStretch, ..Default::default() })?;
-    let ring: Arc<Mutex<VecDeque<[i16; 2]>>> = Default::default();
-    let _sound = start_sound(ring.clone()).map_err(|e| eprintln!("no sound: {e}")).ok();
-    let mut pads = gilrs::Gilrs::new().ok();
+type Link = Arc<(Mutex<Shared>, Condvar)>;
+/// The game thread has something new, or has ended.
+#[derive(Debug, Clone, Copy)]
+enum Note { Frame, End }
+
+/// Warnings of the graphics and window libraries go to the error output.
+struct Warnings;
+impl log::Log for Warnings {
+    fn enabled(&self, m: &log::Metadata) -> bool { m.level() <= log::Level::Warn }
+    fn log(&self, r: &log::Record) { if self.enabled(r.metadata()) { eprintln!("{} {}: {}", r.level(), r.target(), r.args()); } }
+    fn flush(&self) {}
+}
+
+fn main() {
+    if log::set_logger(&Warnings).is_ok() { log::set_max_level(log::LevelFilter::Warn); }
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let number = |name: &str| a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)).and_then(|s| s.parse::<u64>().ok());
+    let limit = number("--frames");
+    let root = a.first().filter(|s| !s.starts_with("--")).map_or_else(find_root, PathBuf::from);
+    if let Err(e) = play(root, limit, a.iter().any(|x| x == "--window")) { complain(&e.to_string()); std::process::exit(1); }
+}
+/// The disc is in the current folder, or in the program's or one above it.
+fn find_root() -> PathBuf {
+    let here = PathBuf::from(".");
+    let program = std::env::current_exe().unwrap_or_default();
+    std::iter::once(here.as_path()).chain(program.ancestors().skip(1)).find(|p| p.join("rom").is_dir()).unwrap_or(&here).to_path_buf()
+}
+fn complain(text: &str) {
+    eprintln!("{text}");
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" { fn MessageBoxW(window: isize, text: *const u16, title: *const u16, kind: u32) -> i32; }
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        // SAFETY: both texts end with a zero and live until the box is closed.
+        unsafe { MessageBoxW(0, wide(text).as_ptr(), wide("Soviet Strike").as_ptr(), 0x10); }
+    }
+}
+fn play(root: PathBuf, limit: Option<u64>, window: bool) -> Result<(), Error> {
+    let mut settings = Settings::load(&root);
+    if window { settings.full_screen = false; }
+    let events = EventLoop::<Note>::with_user_event().build()?;
+    let link: Link = Default::default();
+    // The game waits for its window.
+    { let mut s = lock(&link); s.sharp = settings.sharp; s.stopped = true; }
+    let sound: Sound = Default::default();
+    let (mine, note, ring, folder) = (link.clone(), events.create_proxy(), sound.clone(), root.clone());
+    let game = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_game(&folder, &mine, &note, &ring)));
+        let failed = match r {
+            Ok(r) => r.err(),
+            Err(e) => Some(e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or("the game stopped".into())),
+        };
+        lock(&mine).failed = failed;
+        let _ = note.send_event(Note::End);
+    })?;
+    let volume = Arc::new(std::sync::atomic::AtomicU32::new(settings.volume));
+    let _speakers = start_sound(sound, volume.clone()).map_err(|e| eprintln!("no sound: {e}")).ok();
+    let mut app = App { root, saved: settings.clone(), settings, limit, link: link.clone(), volume, view: None, options: None, keys: HashSet::new(), pads: gilrs::Gilrs::new().ok(), pad_was: HashSet::new(), front: true, mouse: Default::default(), start: Instant::now(), failed: None, drawn: 0 };
+    events.run_app(&mut app)?;
+    lock(&link).closing = true;
+    link.1.notify_all();
+    let _ = game.join();
+    if app.settings != app.saved && limit.is_none() { app.settings.save(&app.root); }
+    let failed = app.failed.or(lock(&link).failed.take());
+    if limit.is_some() {
+        let (t, n) = (app.start.elapsed().as_secs_f64(), lock(&link).frames);
+        std::fs::write(app.root.join("shots/window.txt"), format!("{n} frames in {t:.2} s, {:.2} per second, {} shown\n", n as f64 / t, app.drawn))?;
+    }
+    failed.map_or(Ok(()), |e| Err(e.into()))
+}
+fn lock(link: &Link) -> std::sync::MutexGuard<'_, Shared> { link.0.lock().unwrap_or_else(|e| e.into_inner()) }
+
+/// The game, one frame each 59.8th of a second.
+fn run_game(root: &Path, link: &Link, note: &EventLoopProxy<Note>, sound: &Sound) -> Result<(), String> {
+    let mut pc = Pc::new(pc::open_disc(root)?, root.join("saves"))?;
+    let font = |pc: &mut Pc, n: &str| pc.file(n).ok_or(format!("{n} is not on the disc"));
+    lock(link).fonts = Some([font(&mut pc, "DATA\\OCRB7.PFN")?, font(&mut pc, "DATA\\OCRB10.PFN")?]);
     let frame = Duration::from_secs_f64(pc::TICKS_PER_FRAME as f64 / pc::TICKS_PER_SECOND as f64);
-    let start = Instant::now();
-    let mut next = start;
-    let failed: Rc<RefCell<Option<Error>>> = Default::default();
-    let fault = failed.clone();
+    let mut next = Instant::now();
+    let (link, note, sound) = (link.clone(), note.clone(), sound.clone());
     pc.run(move |p| {
-        { let mut r = ring.lock().unwrap(); if r.len() < SOUND_AHEAD { r.extend(p.audio.drain(..)); } else { p.audio.clear(); } }
-        if let Err(e) = show(&mut win, p) { *fault.borrow_mut() = Some(e); return false; }
+        { let mut r = sound.lock().unwrap(); if r.len() < SOUND_AHEAD { r.extend(p.audio.drain(..)); } else { p.audio.clear(); } }
+        let mut s = lock(&link);
+        if let Some(r) = &mut p.gpu.record { s.events.append(&mut r.events); }
+        s.shown = match p.gpu.shown() {
+            None => Shown::Black,
+            Some((0, y @ (0 | 240), false)) if p.gpu.record.is_some() && p.gpu.size() == (320, 240) => Shown::Fine(y as usize / 240),
+            Some(_) => { let (w, h, d) = p.gpu.picture(); Shown::Bytes(w, h, d) }
+        };
+        s.frames = p.frame;
+        let _ = note.send_event(Note::Frame);
+        let stopped = s.stopped && !s.closing;
+        let s = link.1.wait_while(s, |s| s.stopped && !s.closing).unwrap_or_else(|e| e.into_inner());
+        if stopped { next = Instant::now(); }
+        p.pad = s.pad;
+        p.margin = s.margin;
+        if s.sharp != p.gpu.record.is_some() { p.gpu.record = s.sharp.then(Record::everything); }
+        let closing = s.closing;
+        drop(s);
         next += frame;
         let now = Instant::now();
         if next > now { std::thread::sleep(next - now); } else if now - next > Duration::from_millis(100) { next = now; }
-        p.pad = KEYS.iter().filter(|k| win.is_key_down(k.0)).fold(0, |b, k| b | k.1);
-        if let Some(g) = &mut pads { while g.next_event().is_some() {} for (_, d) in g.gamepads() { p.pad |= gamepad(&d); } }
-        win.is_open() && !win.is_key_down(Key::Escape) && limit.is_none_or(|n| p.frame < n)
+        !closing
     });
-    if let Some(e) = failed.take() { return Err(e); }
-    if limit.is_some() { let t = start.elapsed().as_secs_f64(); std::fs::write(root.join("shots/window.txt"), format!("{} frames in {t:.2} s, {:.2} per second\n", pc.frame, pc.frame as f64 / t))?; }
     Ok(())
 }
-/// The console showed every picture size at 4:3, so centre each one on the same canvas.
-fn show(win: &mut Window, p: &Pc) -> Result<(), Error> {
-    let (w, h, d) = p.gpu.picture();
-    let (cw, ch) = (w.max(320), if h > 240 { 480 } else { 240 });
-    let mut px = vec![0u32; cw * ch];
-    let (ox, oy) = ((cw - w) / 2, (ch - h.min(ch)) / 2);
-    for y in 0..h.min(ch) { for x in 0..w { let o = (y * w + x) * 3; px[(y + oy) * cw + x + ox] = (d[o] as u32) << 16 | (d[o + 1] as u32) << 8 | d[o + 2] as u32; } }
-    Ok(win.update_with_buffer(&px, cw, ch)?)
+
+struct View { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, renderer: Renderer, modes: Vec<wgpu::PresentMode>,
+    /// The surface must be set up (again) before the next picture; how often that was refused in a row.
+    stale: bool, refused: u32 }
+impl View {
+    /// Set up the surface if it needs it. Windows can refuse while the window is changing between full screen and not; then it is asked
+    /// again at the next picture.
+    fn ready(&mut self) -> bool {
+        if !self.stale { return true; }
+        let device = &self.renderer.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.surface.configure(device, &self.config);
+        match pollster::block_on(scope.pop()) {
+            None => { if self.refused > 0 { eprintln!("window ready after {} refusals", self.refused); } self.stale = false; self.refused = 0; true }
+            Some(e) if self.refused > 300 => panic!("the window cannot be drawn in: {e}"),
+            Some(_) => { self.refused += 1; self.window.request_redraw(); std::thread::sleep(Duration::from_millis(10)); false }
+        }
+    }
 }
-fn gamepad(p: &gilrs::Gamepad) -> u16 {
-    use gilrs::{Axis, Button as B};
-    let mut v = 0;
-    for (b, k) in [(B::DPadUp, 4), (B::DPadRight, 5), (B::DPadDown, 6), (B::DPadLeft, 7), (B::Start, 3), (B::Select, 0), (B::South, 14), (B::East, 13), (B::West, 15), (B::North, 12),
-        (B::LeftTrigger, 10), (B::RightTrigger, 11), (B::LeftTrigger2, 8), (B::RightTrigger2, 9)] { if p.is_pressed(b) { v |= 1 << k; } }
-    let (x, y) = (p.value(Axis::LeftStickX), p.value(Axis::LeftStickY));
-    if y > 0.5 { v |= 1 << 4 } if x > 0.5 { v |= 1 << 5 } if y < -0.5 { v |= 1 << 6 } if x < -0.5 { v |= 1 << 7 }
+struct App {
+    root: PathBuf,
+    settings: Settings,
+    /// As the file has them.
+    saved: Settings,
+    limit: Option<u64>,
+    link: Link,
+    volume: Arc<std::sync::atomic::AtomicU32>,
+    view: Option<View>,
+    options: Option<Options>,
+    keys: HashSet<String>,
+    pads: Option<gilrs::Gilrs>,
+    pad_was: HashSet<String>,
+    /// Is this window the one in front?
+    front: bool,
+    mouse: PhysicalPosition<f64>,
+    start: Instant,
+    failed: Option<String>,
+    drawn: u64,
+}
+impl App {
+    fn look(&self, size: PhysicalSize<u32>) -> Look {
+        let (w, h) = (size.width.max(1), size.height.max(1));
+        // The largest picture that fits: 4:3, or as wide as the window up to about 3:1.
+        let width = |h: u32| if self.settings.wide { w.clamp(h * 4 / 3, h * 3) } else { h * 4 / 3 };
+        let h = if width(h) > w { w * 3 / 4 } else { h }.max(1);
+        Look { width: width(h).max(1), height: h, edges: self.settings.smooth_edges, pictures: self.settings.smooth_pictures }
+    }
+    fn open(&mut self, at: &ActiveEventLoop) -> Result<View, Error> {
+        let mut a = Window::default_attributes().with_title("Soviet Strike").with_inner_size(PhysicalSize::new(self.settings.window[0], self.settings.window[1])).with_min_inner_size(PhysicalSize::new(320, 240));
+        if self.settings.full_screen { a = a.with_fullscreen(Some(Fullscreen::Borderless(None))); }
+        let window = Arc::new(at.create_window(a)?);
+        let instance = render::instance(None);
+        let surface = instance.create_surface(window.clone())?;
+        let card = render::find_card(&instance, Some(&surface), card_of_screen(&window).as_deref()).map_err(|e| e.to_string())?;
+        let size = window.inner_size();
+        let renderer = Renderer::new(&card, self.look(size)).map_err(|e| e.to_string())?;
+        let can = surface.get_capabilities(&card);
+        let mut config = surface.get_default_config(&card, size.width.max(1), size.height.max(1)).ok_or("the graphics card cannot show this window")?;
+        // The game's colours are already as the screen wants them.
+        if let Some(f) = can.formats.iter().find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm)) { config.format = *f; }
+        config.desired_maximum_frame_latency = 1;
+        let mut v = View { window, surface, config, renderer, modes: can.present_modes, stale: true, refused: 0 };
+        self.fit(&mut v);
+        Ok(v)
+    }
+    /// Make the surface and picture match the window and settings.
+    fn fit(&self, v: &mut View) {
+        let size = v.window.inner_size();
+        if size.width == 0 || size.height == 0 { return; }
+        use wgpu::PresentMode::*;
+        let wanted: &[wgpu::PresentMode] = if self.settings.wait_for_screen { &[Mailbox, Fifo] } else { &[Immediate, Mailbox, Fifo] };
+        let (w, h, mode) = (size.width, size.height, wanted.iter().copied().find(|m| v.modes.contains(m)).unwrap_or(Fifo));
+        if (v.config.width, v.config.height, v.config.present_mode) != (w, h, mode) { v.stale = true; }
+        v.config.width = w; v.config.height = h; v.config.present_mode = mode;
+        let look = self.look(size);
+        v.renderer.change(look);
+        let mut s = lock(&self.link);
+        s.margin = if self.settings.sharp { look.margin() } else { 0 };
+        s.sharp = self.settings.sharp;
+    }
+    fn apply(&mut self) {
+        self.volume.store(self.settings.volume, std::sync::atomic::Ordering::Relaxed);
+        let Some(mut v) = self.view.take() else { return };
+        if v.window.fullscreen().is_some() != self.settings.full_screen { v.window.set_fullscreen(self.settings.full_screen.then_some(Fullscreen::Borderless(None))); }
+        self.fit(&mut v);
+        v.window.request_redraw();
+        self.view = Some(v);
+    }
+    /// Let the game run or stop, and give it the buttons.
+    fn steer(&mut self) {
+        let open = self.options.as_ref().is_some_and(|o| o.open);
+        let behind = !self.front && self.settings.pause_behind && self.limit.is_none();
+        let keys = Settings::buttons(&self.settings.keys, |k| self.keys.contains(k)) | Settings::buttons(&self.settings.pads, |k| self.pad_was.contains(k));
+        let mut s = lock(&self.link);
+        s.pad = if open || behind { 0 } else { keys };
+        s.stopped = open || behind;
+        drop(s);
+        self.link.1.notify_all();
+        if let Some(v) = &self.view { v.window.set_cursor_visible(open || !self.settings.full_screen); }
+    }
+    fn act(&mut self, at: &ActiveEventLoop, p: Press) {
+        let Some(o) = &mut self.options else { return };
+        let old = self.settings.clone();
+        let then = o.press(&mut self.settings, p);
+        if self.settings != old { self.apply(); }
+        match then { Then::Quit => return at.exit(), Then::Close => self.close_options(), Then::Stay => {} }
+        self.redraw();
+    }
+    fn close_options(&mut self) {
+        if let Some(o) = &mut self.options { o.open = false; }
+        self.save();
+        // Keys still down belong to the menu.
+        self.keys.clear();
+        self.steer();
+    }
+    fn save(&mut self) { if self.settings != self.saved && self.limit.is_none() { self.settings.save(&self.root); self.saved = self.settings.clone(); } }
+    fn toggle_options(&mut self) {
+        let Some(o) = &mut self.options else { return };
+        if o.open { self.close_options(); } else { o.show(); self.steer(); }
+        self.redraw();
+    }
+    fn redraw(&self) { if let Some(v) = &self.view { v.window.request_redraw(); } }
+    fn key(&mut self, at: &ActiveEventLoop, code: KeyCode, down: bool, repeat: bool) {
+        let name = format!("{code:?}");
+        let alt = self.keys.contains("AltLeft") || self.keys.contains("AltRight");
+        if down { if !repeat { self.keys.insert(name.clone()); } } else { self.keys.remove(&name); return self.steer(); }
+        if !repeat && (code == KeyCode::F11 || code == KeyCode::Enter && alt) { self.keys.remove("Enter"); self.settings.full_screen ^= true; self.apply(); self.save(); return self.steer(); }
+        let Some(o) = &mut self.options else { return };
+        if o.wants_key() {
+            if !repeat { o.bind(&mut self.settings, (code != KeyCode::Escape).then_some(&name)); self.keys.clear(); self.redraw(); }
+            return;
+        }
+        if !repeat && code == KeyCode::F10 { return self.toggle_options(); }
+        if o.open {
+            if o.wants_pad() { if code == KeyCode::Escape { o.bind(&mut self.settings, None); } return self.redraw(); }
+            let p = match code {
+                KeyCode::ArrowUp | KeyCode::KeyW => Press::Up, KeyCode::ArrowDown | KeyCode::KeyS => Press::Down, KeyCode::ArrowLeft | KeyCode::KeyA => Press::Left, KeyCode::ArrowRight | KeyCode::KeyD => Press::Right,
+                KeyCode::Enter | KeyCode::Space if !repeat => Press::Yes, KeyCode::Escape | KeyCode::Backspace if !repeat => Press::No, _ => return,
+            };
+            return self.act(at, p);
+        }
+        if !repeat && code == KeyCode::Escape { return self.toggle_options(); }
+        self.steer();
+    }
+    fn look_at_pads(&mut self, at: &ActiveEventLoop) {
+        let Some(g) = &mut self.pads else { return };
+        while g.next_event().is_some() {}
+        let now: HashSet<String> = g.gamepads().flat_map(|(_, p)| pad_buttons(&p)).collect();
+        if now == self.pad_was { return; }
+        let new: Vec<String> = now.difference(&self.pad_was).cloned().collect();
+        self.pad_was = now;
+        if let Some(o) = &mut self.options { if o.open {
+            if o.wants_pad() { if let Some(n) = new.first() { o.bind(&mut self.settings, Some(n)); self.redraw(); } return; }
+            for n in new {
+                let p = match n.as_str() { "DPadUp" | "LeftUp" => Press::Up, "DPadDown" | "LeftDown" => Press::Down, "DPadLeft" | "LeftLeft" => Press::Left, "DPadRight" | "LeftRight" => Press::Right, "South" => Press::Yes, "East" | "Mode" => Press::No, _ => continue };
+                self.act(at, p);
+            }
+            return;
+        } if new.iter().any(|n| n == "Mode") { return self.toggle_options(); } }
+        self.steer();
+    }
+    fn draw(&mut self) {
+        let Some(v) = &mut self.view else { return };
+        let (events, bytes, fine) = {
+            let mut s = lock(&self.link);
+            let (mut bytes, mut fine) = (None, None);
+            match &s.shown { Shown::Black => {} Shown::Fine(k) => fine = Some(*k), Shown::Bytes(w, h, d) => bytes = Some((*w, *h, d.clone())) }
+            (std::mem::take(&mut s.events), bytes, fine)
+        };
+        v.renderer.draw(&events);
+        if !v.ready() { return; }
+        use wgpu::CurrentSurfaceTexture::*;
+        let picture = match v.surface.get_current_texture() {
+            Success(t) | Suboptimal(t) => t,
+            Lost | Outdated => { v.stale = true; v.window.request_redraw(); return; }
+            _ => return,
+        };
+        let source = match (&bytes, fine) { (Some((w, h, d)), _) => Source::Bytes(*w, *h, d, !self.settings.sharp), (_, Some(k)) => Source::Fine(k), _ => Source::Black };
+        let over = self.options.as_ref().filter(|o| o.open).map(|o| o.draw(&self.settings));
+        v.renderer.present(&picture.texture.create_view(&Default::default()), v.config.format, [v.config.width, v.config.height], source, over.as_deref());
+        v.window.pre_present_notify();
+        v.renderer.show(picture);
+        self.drawn += 1;
+    }
+    /// The mouse in the 320 x 240 picture.
+    fn mouse_place(&self) -> (f32, f32) {
+        let Some(v) = &self.view else { return (-1.0, -1.0) };
+        let (w, h) = (v.config.width as f32, v.config.height as f32);
+        let k = (w / 320.0).min(h / 240.0);
+        ((self.mouse.x as f32 - (w - 320.0 * k) / 2.0) / k, (self.mouse.y as f32 - (h - 240.0 * k) / 2.0) / k)
+    }
+}
+impl ApplicationHandler<Note> for App {
+    fn resumed(&mut self, at: &ActiveEventLoop) {
+        if self.view.is_some() { return; }
+        match self.open(at) { Ok(v) => { self.view = Some(v); self.steer(); } Err(e) => { self.failed = Some(e.to_string()); at.exit(); } }
+    }
+    fn user_event(&mut self, at: &ActiveEventLoop, n: Note) {
+        if let Note::End = n { return at.exit(); }
+        if self.options.is_none() {
+            if let Some([small, large]) = lock(&self.link).fonts.take() { self.options = Options::new(&small, &large).map_err(|e| eprintln!("no options menu: {e}")).ok(); }
+        }
+        self.look_at_pads(at);
+        if self.limit.is_some_and(|n| lock(&self.link).frames >= n) { return at.exit(); }
+        // A window out of sight is not redrawn, but its picture must stay up to date.
+        if let Some(v) = self.view.as_mut().filter(|v| v.window.is_minimized() == Some(true)) { let e = std::mem::take(&mut lock(&self.link).events); return v.renderer.draw(&e); }
+        self.redraw();
+    }
+    fn about_to_wait(&mut self, at: &ActiveEventLoop) {
+        // While the game is stopped nothing else looks at the pads.
+        let stopped = lock(&self.link).stopped;
+        if stopped { self.look_at_pads(at); }
+        at.set_control_flow(if stopped { winit::event_loop::ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(15)) } else { winit::event_loop::ControlFlow::Wait });
+    }
+    fn window_event(&mut self, at: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        match e {
+            WindowEvent::CloseRequested => at.exit(),
+            WindowEvent::RedrawRequested => self.draw(),
+            WindowEvent::Resized(size) => {
+                if size.width == 0 || size.height == 0 { return; }
+                if !self.settings.full_screen { self.settings.window = [size.width, size.height]; }
+                if let Some(mut v) = self.view.take() { self.fit(&mut v); v.window.request_redraw(); self.view = Some(v); }
+            }
+            WindowEvent::Focused(f) => { self.front = f; if !f { self.keys.clear(); } self.steer(); }
+            WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key { self.key(at, c, event.state == ElementState::Pressed, event.repeat); },
+            WindowEvent::CursorMoved { position, .. } => {
+                self.mouse = position;
+                let (x, y) = self.mouse_place();
+                if let Some(o) = &mut self.options { if o.open && o.point(x, y) { self.redraw(); } }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: b @ (MouseButton::Left | MouseButton::Right), .. } => {
+                let (x, y) = self.mouse_place();
+                let Some(o) = &mut self.options else { return };
+                if !o.open || o.waiting.is_some() { return; }
+                if b == MouseButton::Right { self.act(at, Press::No); } else if o.point(x, y) { self.act(at, Press::Yes); }
+            }
+            _ => {}
+        }
+    }
+}
+/// The name of the graphics card that the window's screen is connected to.
+#[cfg(windows)]
+fn card_of_screen(window: &Window) -> Option<String> {
+    #[repr(C)]
+    struct Device { size: u32, name: [u16; 32], text: [u16; 128], flags: u32, id: [u16; 128], key: [u16; 128] }
+    #[link(name = "user32")]
+    extern "system" { fn EnumDisplayDevicesW(device: *const u16, number: u32, out: *mut Device, flags: u32) -> i32; }
+    let text = |t: &[u16]| String::from_utf16_lossy(t.split(|c| *c == 0).next().unwrap_or(&[]));
+    let screen = window.current_monitor()?.name()?;
+    (0..32).find_map(|n| {
+        let mut d = Device { size: std::mem::size_of::<Device>() as u32, name: [0; 32], text: [0; 128], flags: 0, id: [0; 128], key: [0; 128] };
+        // SAFETY: the struct is laid out as DISPLAY_DEVICEW and knows its size.
+        let ok = unsafe { EnumDisplayDevicesW(std::ptr::null(), n, &mut d, 0) } != 0;
+        (ok && text(&d.name) == screen).then(|| text(&d.text))
+    })
+}
+#[cfg(not(windows))]
+fn card_of_screen(_: &Window) -> Option<String> { None }
+fn pad_buttons(p: &gilrs::Gamepad) -> Vec<String> {
+    use gilrs::{Axis, Button::*};
+    let mut v: Vec<String> = [DPadUp, DPadRight, DPadDown, DPadLeft, Start, Select, Mode, South, East, West, North, LeftTrigger, RightTrigger, LeftTrigger2, RightTrigger2, LeftThumb, RightThumb].into_iter().filter(|b| p.is_pressed(*b)).map(|b| format!("{b:?}")).collect();
+    for (name, x, y) in [("Left", Axis::LeftStickX, Axis::LeftStickY), ("Right", Axis::RightStickX, Axis::RightStickY)] {
+        let (x, y) = (p.value(x), p.value(y));
+        for (on, way) in [(y > 0.5, "Up"), (y < -0.5, "Down"), (x < -0.5, "Left"), (x > 0.5, "Right")] { if on { v.push(format!("{name}{way}")); } }
+    }
     v
 }
-fn start_sound(ring: Arc<Mutex<VecDeque<[i16; 2]>>>) -> Result<cpal::Stream, Box<dyn std::error::Error>> {
+fn start_sound(ring: Sound, volume: Arc<std::sync::atomic::AtomicU32>) -> Result<cpal::Stream, Box<dyn std::error::Error>> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let dev = cpal::default_host().default_output_device().ok_or("no output device")?;
     let cfg = dev.default_output_config()?;
@@ -75,11 +415,12 @@ fn start_sound(ring: Arc<Mutex<VecDeque<[i16; 2]>>>) -> Result<cpal::Stream, Box
     let (ch, step) = (cfg.channels as usize, 44100.0 / cfg.sample_rate.0 as f64);
     let (mut pos, mut a, mut b) = (0.0f64, [0f32; 2], [0f32; 2]);
     let s = dev.build_output_stream(&cfg, move |out: &mut [f32], _: &_| {
+        let loud = volume.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
         let mut r = ring.lock().unwrap();
         for f in out.chunks_mut(ch) {
             pos += step;
             while pos >= 1.0 { pos -= 1.0; a = b; b = r.pop_front().map_or(b.map(|x| x * 0.995), |s| s.map(|x| x as f32 / 32768.0)); }
-            for (i, o) in f.iter_mut().enumerate() { *o = if i < 2 { a[i] + (b[i] - a[i]) * pos as f32 } else { 0.0 }; }
+            for (i, o) in f.iter_mut().enumerate() { *o = if i < 2 { (a[i] + (b[i] - a[i]) * pos as f32) * loud } else { 0.0 }; }
         }
     }, |e| eprintln!("sound: {e}"), None)?;
     s.play()?;

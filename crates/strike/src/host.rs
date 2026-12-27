@@ -50,6 +50,15 @@ pub trait Host {
     fn sound_write(&mut self, reg: u32, v: u16);
     fn sound_send(&mut self, data: &[u8]);
     fn sound_take(&mut self, bytes: u32) -> Vec<u8>;
+    /// For a finer picture than the original's: the unrounded place (x, y, depth) of the transform unit's register 12 to 14; remember
+    /// one for the packed corner at an address; and find it again. Hosts with the original picture need none of it.
+    fn exact(&mut self, _reg: usize) -> [f32; 3] { [0.0; 3] }
+    fn note(&mut self, _at: u32, _place: [f32; 3]) {}
+    fn noted(&mut self, _at: u32) -> [f32; 3] { [0.0; 3] }
+    /// Draw a shape of `n` words whose first is at `at`.
+    fn screen_shape(&mut self, at: u32, n: u32) { let words: Vec<u32> = (0..n).map(|k| self.r32(at + k * 4)).collect(); self.screen_send(&words); }
+    /// Extra picture on each side, in the original's pixels.
+    fn margin(&mut self) -> i32 { 0 }
     /// The next random number, 0 to 32767.
     fn random(&mut self) -> u32;
     /// Read a file of saved games; write one, and whether that worked.

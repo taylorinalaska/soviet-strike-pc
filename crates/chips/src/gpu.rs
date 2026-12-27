@@ -24,6 +24,56 @@ pub struct Gpu {
     cost: u64,
     /// Primitive counters since last cleared: polygons, lines, rectangles.
     pub counts: [u32; 3],
+    /// For a second, finer picture: what is drawn, in order.
+    #[serde(skip)]
+    pub record: Option<Record>,
+}
+/// Everything that reaches video memory, for a renderer that draws it again at another resolution.
+#[derive(Clone, PartialEq, Default)]
+pub struct Record {
+    pub events: Vec<Event>,
+    /// Exact places of the corners in the next command, by word: x, y and depth. Without one a corner is where its word says.
+    pub fine: Vec<Option<[f32; 3]>>,
+    /// 64 x 64 squares of video memory changed since they were last recorded.
+    changed: u128,
+}
+#[derive(Clone, PartialEq, Debug)]
+pub enum Event {
+    /// Video memory as it now is, before something is drawn with it.
+    Texture { x: u32, y: u32, w: u32, h: u32, data: Vec<u16> },
+    Shape(Shape),
+    /// Places are in video memory.
+    Fill { x: u32, y: u32, w: u32, h: u32, rgb: [u8; 3] },
+    Copy { from: [u32; 2], to: [u32; 2], w: u32, h: u32 },
+    /// A picture was sent to this place; `data` is what is there now.
+    Image { x: u32, y: u32, w: u32, h: u32, data: Vec<u16> },
+}
+/// Three or four corners in Z order, a line of two, all in video memory.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Shape {
+    pub corners: Vec<Corner>,
+    pub clip: [i32; 4],
+    pub textured: bool,
+    /// Texture colours as they are, not multiplied by the corners'.
+    pub raw: bool,
+    pub blend: Option<u8>,
+    /// Texture page and palette as in the commands, and the texture window.
+    pub page: u32,
+    pub palette: u32,
+    pub window: [u32; 4],
+}
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Corner { pub at: [f32; 2], /** 0 if not known. */ pub depth: f32, pub rgb: [u8; 3], pub uv: [f32; 2] }
+impl Record {
+    /// For a renderer that has seen nothing yet.
+    pub fn everything() -> Record { Record { changed: !0, ..Default::default() } }
+    fn change(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        if w <= 0 || h <= 0 { return; }
+        for j in y >> 6..=(y + h - 1) >> 6 { for i in x >> 6..=(x + w - 1) >> 6 { self.changed |= 1 << ((j & 7) * 16 + (i & 15)); } }
+    }
+}
+fn part(vram: &[u16], x: u32, y: u32, w: u32, h: u32) -> Vec<u16> {
+    (0..h).flat_map(|j| (0..w).map(move |i| ((y + j & 511) * 1024 + (x + i & 1023)) as usize)).map(|o| vram[o]).collect()
 }
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Img { x: u32, y: u32, w: u32, h: u32, i: u32 }
@@ -39,7 +89,7 @@ impl Gpu {
     pub fn new() -> Self {
         Gpu { vram: vec![0; 1024 * 512], fifo: vec![], need: 0, poly: false, image: None, out: None, status: 0, tw: [0; 4], clip: [0, 0, 1023, 511],
             off: [0; 2], dma_dir: 0, disp: (0, 0), hrange: (0x260, 0xc60), vrange: (0x10, 0x100), mode: 0, blank: true, line: 0, vblank: false,
-            field: false, readreg: 0, cost: 0, counts: [0; 3] }
+            field: false, readreg: 0, cost: 0, counts: [0; 3], record: None }
     }
     /// What differs in effect from another chip, leaving out the beam's place and counters.
     pub fn differs(&self, o: &Gpu) -> Option<String> {
@@ -75,7 +125,7 @@ impl Gpu {
     }
     pub fn gp1(&mut self, w: u32) {
         match w >> 24 & 0x3f {
-            0 => { let (v, l, b, f) = (std::mem::take(&mut self.vram), self.line, self.vblank, self.field); *self = Gpu::new(); self.vram = v; self.line = l; self.vblank = b; self.field = f; }
+            0 => { let (v, l, b, f, r) = (std::mem::take(&mut self.vram), self.line, self.vblank, self.field, self.record.take()); *self = Gpu::new(); self.vram = v; self.record = r; self.line = l; self.vblank = b; self.field = f; }
             1 => { self.fifo.clear(); self.need = 0; self.image = None; self.poly = false; }
             3 => self.blank = w & 1 != 0,
             4 => self.dma_dir = w & 3,
@@ -100,6 +150,10 @@ impl Gpu {
                 }
             }
             self.image = if im.i < im.w * im.h { Some(im) } else { None };
+            if let (None, Some(r)) = (&self.image, &mut self.record) {
+                r.change(im.x as i32, im.y as i32, im.w as i32, im.h as i32);
+                r.events.push(Event::Image { x: im.x, y: im.y, w: im.w, h: im.h, data: part(&self.vram, im.x, im.y, im.w, im.h) });
+            }
             return;
         }
         if self.poly { // polyline in progress
@@ -143,6 +197,7 @@ impl Gpu {
                 let (x, y, w, h) = (f[1] & 0x3f0, f[1] >> 16 & 511, ((f[2] & 0x3ff) + 15) & !15, f[2] >> 16 & 511);
                 for j in 0..h { for i in 0..w { self.vram[(((y + j) & 511) * 1024 + ((x + i) & 1023)) as usize] = p; } }
                 self.cost += (w * h / 8) as u64;
+                if let Some(r) = &mut self.record { r.change(x as i32, y as i32, w as i32, h as i32); r.events.push(Event::Fill { x, y, w, h, rgb: col.map(|k| k as u8) }); }
             }
             0x20..=0x3f => self.polygon(f),
             0x40..=0x5f => { let b = if c & 16 != 0 { (f[2], f[3]) } else { (f[0], f[2]) }; self.line(f[0], (f[0], f[1]), b); }
@@ -150,11 +205,13 @@ impl Gpu {
             0x80..=0x9f => {
                 let (sx, sy, dx, dy) = (f[1] & 1023, f[1] >> 16 & 511, f[2] & 1023, f[2] >> 16 & 511);
                 let (w, h) = (((f[3] & 0xffff).wrapping_sub(1) & 1023) + 1, ((f[3] >> 16).wrapping_sub(1) & 511) + 1);
+                if self.record.is_some() { self.texture(sx, sy, w, h); }
                 for j in 0..h {
                     let row: Vec<u16> = (0..w).map(|i| self.vram[(((sy + j) & 511) * 1024 + ((sx + i) & 1023)) as usize]).collect();
                     for (i, p) in row.into_iter().enumerate() { self.store((((dy + j) & 511) * 1024 + ((dx + i as u32) & 1023)) as usize, p); }
                 }
                 self.cost += (w * h * 2) as u64;
+                if let Some(r) = &mut self.record { r.change(dx as i32, dy as i32, w as i32, h as i32); r.events.push(Event::Copy { from: [sx, sy], to: [dx, dy], w, h }); }
             }
             0xa0..=0xdf => {
                 let im = Img { x: f[1] & 1023, y: f[1] >> 16 & 511, w: ((f[2] & 0xffff).wrapping_sub(1) & 1023) + 1, h: ((f[2] >> 16).wrapping_sub(1) & 511) + 1, i: 0 };
@@ -168,6 +225,39 @@ impl Gpu {
             0xe6 => self.status = self.status & !0x1800 | (f[0] & 3) << 11,
             _ => {}
         }
+    }
+    /// Tell the finer picture about a shape: corners with the command word that holds their place.
+    fn tell(&mut self, p: &Paint, v: &[(V, usize)]) {
+        if self.record.is_none() { return; }
+        let of = |g: fn(&V) -> i32| (v.iter().map(|k| g(&k.0)).min().unwrap(), v.iter().map(|k| g(&k.0)).max().unwrap());
+        let (xs, ys) = (of(|k| k.x), of(|k| k.y));
+        if xs.1 - xs.0 > 1023 || ys.1 - ys.0 > 511 { return; }
+        if p.tex {
+            let ((u0, u1), (v0, v1)) = if self.tw[0] | self.tw[1] != 0 { ((0, 255), (0, 255)) } else { (of(|k| k.u), of(|k| k.v)) };
+            let shift = match p.page >> 7 & 3 { 0 => 2, 1 => 1, _ => 0 };
+            let (bx, by) = ((p.page & 15) * 64, (p.page >> 4 & 1) * 256);
+            self.texture(bx + (u0 as u32 >> shift), by + v0 as u32, (u1 as u32 >> shift) - (u0 as u32 >> shift) + 1, (v1 - v0) as u32 + 1);
+            if shift > 0 { self.texture((p.clut & 0x3f) * 16, p.clut >> 6 & 511, if shift == 2 { 16 } else { 256 }, 1); }
+        }
+        let (off, clip, window) = (self.off, self.clip, self.tw);
+        let r = self.record.as_mut().unwrap();
+        let corners = v.iter().map(|(k, word)| {
+            let [x, y, depth] = r.fine.get(*word).copied().flatten().unwrap_or([k.x as f32, k.y as f32, 0.0]);
+            Corner { at: [x + off[0] as f32, y + off[1] as f32], depth, rgb: k.c.map(|c| c as u8), uv: [k.u as f32, k.v as f32] }
+        }).collect();
+        r.events.push(Event::Shape(Shape { corners, clip, textured: p.tex, raw: p.raw, blend: p.semi.then_some((p.page >> 5 & 3) as u8), page: p.page, palette: p.clut, window }));
+        let (x0, y0) = ((xs.0 + off[0]).max(clip[0]), (ys.0 + off[1]).max(clip[1]));
+        r.change(x0, y0, (xs.1 + off[0]).min(clip[2]) - x0 + 1, (ys.1 + off[1]).min(clip[3]) - y0 + 1);
+    }
+    /// Record a part of video memory if it changed, in whole squares.
+    fn texture(&mut self, x: u32, y: u32, w: u32, h: u32) {
+        let r = self.record.as_mut().unwrap();
+        for j in y >> 6..=(y + h - 1).min(511) >> 6 { for i in x >> 6..=x + w - 1 >> 6 {
+            let (i, bit) = (i & 15, 1u128 << (j * 16 + (i & 15)));
+            if r.changed & bit == 0 { continue; }
+            r.changed &= !bit;
+            r.events.push(Event::Texture { x: i * 64, y: j * 64, w: 64, h: 64, data: part(&self.vram, i * 64, j * 64, 64, 64) });
+        } }
     }
     fn texel(&self, p: &Paint, u: i32, v: i32) -> u16 {
         let u = (u as u32 & 255) & !(self.tw[0] * 8) | (self.tw[2] & self.tw[0]) * 8;
@@ -209,10 +299,11 @@ impl Gpu {
         let (tex, quad, shade) = (c & 4 != 0, c & 8 != 0, c & 16 != 0);
         let n = if quad { 4 } else { 3 };
         let mut v = [V::default(); 4];
+        let mut words = [0; 4];
         let (mut i, mut clut, mut page) = (0, 0, self.status & 0x1ff);
         for k in 0..n {
             if k == 0 || shade { v[k].c = rgb(f[i]); i += 1; } else { v[k].c = v[0].c; }
-            v[k].x = s11(f[i]); v[k].y = s11(f[i] >> 16); i += 1;
+            v[k].x = s11(f[i]); v[k].y = s11(f[i] >> 16); words[k] = i; i += 1;
             if tex {
                 v[k].u = (f[i] & 255) as i32; v[k].v = (f[i] >> 8 & 255) as i32;
                 if k == 0 { clut = f[i] >> 16; } else if k == 1 { page = f[i] >> 16; }
@@ -222,6 +313,7 @@ impl Gpu {
         if tex { self.status = self.status & !0x9ff | page & 0x1ff; }
         let raw = c & 1 != 0;
         let p = Paint { tex, raw, semi: c & 2 != 0, dither: self.status & 0x200 != 0 && (shade || (tex && !raw)), clut, page };
+        if self.record.is_some() { let c: Vec<_> = v.into_iter().zip(words).take(n).collect(); self.tell(&p, &c); }
         self.tri(&p, [v[0], v[1], v[2]]);
         if quad { self.tri(&p, [v[1], v[2], v[3]]); }
     }
@@ -268,6 +360,7 @@ impl Gpu {
         let (dx, dy) = (x1 - x0, y1 - y0);
         let n = dx.abs().max(dy.abs());
         if dx.abs() > 1023 || dy.abs() > 511 { return; }
+        if self.record.is_some() { let end = |x, y, c| (V { x, y, c, u: 0, v: 0 }, usize::MAX); self.tell(&p, &[end(x0, y0, ca), end(x1, y1, cb)]); }
         for i in 0..=n {
             let l = |s: i32, d: i32| if n == 0 { s } else { (((s as i64) << 32) + (((d as i64) << 32) / n as i64) * i as i64 + (1 << 31) >> 32) as i32 };
             let (x, y) = (l(x0, dx) + self.off[0], l(y0, dy) + self.off[1]);
@@ -286,6 +379,11 @@ impl Gpu {
         let (w, h) = match c >> 3 & 3 { 1 => (1, 1), 2 => (8, 8), 3 => (16, 16), _ => { let s = f[2 + tex as usize]; ((s & 1023) as i32, (s >> 16 & 511) as i32) } };
         let p = Paint { tex, raw: c & 1 != 0, semi: c & 2 != 0, dither: false, clut, page: self.status & 0x1ff };
         let col = rgb(f[0]);
+        if self.record.is_some() && w > 0 && h > 0 {
+            let (x, y) = (x - self.off[0], y - self.off[1]);
+            let c: Vec<_> = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| (V { x: x + i * w, y: y + j * h, c: col, u: u + i * w, v: v + j * h }, usize::MAX)).into();
+            self.tell(&p, &c);
+        }
         for j in 0..h { for i in 0..w {
             let (px, py) = (x + i, y + j);
             if px < self.clip[0] || px > self.clip[2] || py < self.clip[1] || py > self.clip[3] { continue; }
@@ -293,6 +391,8 @@ impl Gpu {
         } }
         self.cost += (w * h) as u64;
     }
+    /// Where in video memory the visible picture is, and whether it has 24-bit colours; None while the screen is black.
+    pub fn shown(&self) -> Option<(u32, u32, bool)> { (!self.blank).then_some((self.disp.0, self.disp.1, self.mode & 0x10 != 0)) }
     /// Size of the visible picture.
     pub fn size(&self) -> (usize, usize) {
         let w = (self.hrange.1.saturating_sub(self.hrange.0) / self.dot_div() + 2) & !3;

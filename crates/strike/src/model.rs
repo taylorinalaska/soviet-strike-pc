@@ -225,11 +225,17 @@ pub fn shape(w: &mut impl Host, m: u32, f: u32) -> u32 {
     let split = |p: u32| ((p & 0xffff) as i32, p as i32 >> 16);
     // Flat pictures always face the camera.
     let face_camera = |w: &mut _| { let d = Host::vec(w, EYE_DIR); Host::set_vec(w, NORMAL, d); };
+    let fine;
+    let exact = |w: &mut _, k: u32| Host::noted(w, screen + (pts >> (8 * k) & 0xff) * 8);
+    // Corners around a point.
+    let around = |c: [f32; 3], d: [[f32; 2]; 4]| d.map(|d| [c[0] + d[0], c[1] + d[1], c[2]]);
     let corners = match head >> 10 & 0x3f {
         // Square sprite.
         4 => {
             let r = radius(w, 2) >> 12;
             let (x, y) = split(point(w, 0));
+            let (c, f) = (exact(w, 0), radius(w, 2) as f32 / 4096.0);
+            fine = around(c, [[-f, -f], [f, -f], [f, f], [-f, f]]);
             face_camera(w);
             [xy(x - r, y - r), xy(x + r, y - r), xy(x + r, y + r), xy(x - r, y + r)]
         }
@@ -238,6 +244,8 @@ pub fn shape(w: &mut impl Host, m: u32, f: u32) -> u32 {
             let r = radius(w, 2) << 4;
             let (x, y) = split(point(w, 0));
             let (a, b) = spin(w, r, 0);
+            let (c, [p, q]) = (exact(w, 0), turned(w, r, 0));
+            fine = around(c, [[-p + q, -p - q], [p + q, -p + q], [p - q, p + q], [-p - q, p - q]]);
             face_camera(w);
             [xy(x - a + b, y - a - b), xy(x + a + b, y - a + b), xy(x + a - b, y + a + b), xy(x - a - b, y + a - b)]
         }
@@ -245,6 +253,9 @@ pub fn shape(w: &mut impl Host, m: u32, f: u32) -> u32 {
         11 => {
             let (low, high) = (point(w, 0), point(w, 1));
             let (rl, rh) = (radius(w, 2) >> 12, radius(w, 3) >> 12);
+            let (lo, hi) = (exact(w, 0), exact(w, 1));
+            let (fl, fh) = (radius(w, 2) as f32 / 4096.0, radius(w, 3) as f32 / 4096.0);
+            fine = [[lo[0] - fh, hi[1], hi[2]], [lo[0] + fh, hi[1], hi[2]], [hi[0] + fl, lo[1], lo[2]], [hi[0] - fl, lo[1], lo[2]]];
             face_camera(w);
             let side = |p: u32, y: u32, d: i32| (p & 0xffff).wrapping_add(d as u32) & 0xffff | y & 0xffff_0000;
             [side(low, high, -rh), side(low, high, rh), side(high, low, rl), side(high, low, -rl)]
@@ -253,6 +264,8 @@ pub fn shape(w: &mut impl Host, m: u32, f: u32) -> u32 {
         12 => {
             let (x, y) = split(point(w, 0));
             let (a, b) = (radius(w, 2) >> 12, radius(w, 3) >> 12);
+            let (c, f, g) = (exact(w, 0), radius(w, 2) as f32 / 4096.0, radius(w, 3) as f32 / 4096.0);
+            fine = around(c, [[-f, -g], [f, -g], [f, g], [-f, g]]);
             face_camera(w);
             [xy(x - a, y - b), xy(x + a, y - b), xy(x + a, y + b), xy(x - a, y + b)]
         }
@@ -262,6 +275,8 @@ pub fn shape(w: &mut impl Host, m: u32, f: u32) -> u32 {
             let (ax, ay) = spin(w, r, 0);
             let r = radius(w, 2) << 4;
             let (bx, by) = spin(w, 0, r);
+            let (c, [ex, ey], [fx, fy]) = (exact(w, 0), turned(w, r, 0), turned(w, 0, r));
+            fine = around(c, [[-ex - fx, -ey - fy], [ex - fx, ey - fy], [ex - fx, ey + fy], [-ex + fx, -ey + fy]]);
             face_camera(w);
             // The third corner takes -bx where a true rectangle needs +bx; the original does this too.
             [xy(x - ax - bx, y - ay - by), xy(x + ax - bx, y + ay - by), xy(x + ax - bx, y + ay + by), xy(x - ax + bx, y - ay + by)]
@@ -280,6 +295,8 @@ pub fn shape(w: &mut impl Host, m: u32, f: u32) -> u32 {
             let v = b.wrapping_add(k.wrapping_mul(a.wrapping_sub(b)) >> 8) as u8;
             w.w8(uv + 4, v);
             w.w8(uv, v);
+            let (c, down) = (exact(w, 0), (r.wrapping_mul(k) >> 4) as f32 / 65536.0);
+            fine = around(c, [[-4.0, 0.0], [4.0, 0.0], [4.0, down], [-4.0, down]]);
             [l | top, r_ | top, r_ | end, l | end]
         }
         _ => {
@@ -296,17 +313,20 @@ pub fn shape(w: &mut impl Host, m: u32, f: u32) -> u32 {
             let flags = w.r32(FLAGS);
             let seen = (0..4).fold(0, |a, k| a | w.u8(flags + (pts >> (8 * k) & 0xff)));
             if seen < 0x30 { return 0; }
+            fine = [0, 1, 2, 3].map(|k| exact(w, k));
             [0, 1, 2, 3].map(|k| point(w, k))
         }
     };
-    new_shape(w, plain, [corners[0], corners[1], corners[3], corners[2]])
+    new_shape(w, plain, [corners[0], corners[1], corners[3], corners[2]], [fine[0], fine[1], fine[3], fine[2]])
 }
+/// Screen offset turned with the camera, unrounded.
+fn turned(w: &mut impl Host, x: i32, y: i32) -> [f32; 2] { let a = w.r32(CAMERA_SPIN); let r = w.tables().rotate(a, x, y); [r.0 as f32 / 65536.0, r.1 as f32 / 65536.0] }
 fn facing(w: &mut impl Host, n: V3) -> i32 { let d = w.vec(EYE_DIR); (0..3).fold(0i32, |s, k| s.wrapping_add((d[k] >> 2).wrapping_mul(n[k]))) }
 /// Corners go in Z order; textured shapes leave gaps for texture positions.
-fn new_shape(w: &mut impl Host, plain: bool, c: [u32; 4]) -> u32 {
+fn new_shape(w: &mut impl Host, plain: bool, c: [u32; 4], fine: [[f32; 3]; 4]) -> u32 {
     let p = draw::slot(w);
     let gap = if plain { 4 } else { 8 };
-    for (k, v) in c.into_iter().enumerate() { w.w32(p + 8 + k as u32 * gap, v); }
+    for (k, v) in c.into_iter().enumerate() { w.w32(p + 8 + k as u32 * gap, v); w.note(p + 8 + k as u32 * gap, fine[k]); }
     p
 }
 /// Colour or texture a shape and finish it. (0x80015d6c)
@@ -338,8 +358,9 @@ pub fn draw_piece(w: &mut impl Host, _: u32, material: u32, normal: u32) {
     w.set_vec(NORMAL, n.map(|v| if away { v * -4 } else { v * 4 }));
     let s = w.r32(SCREEN);
     let c = [0, 8, 24, 16].map(|k| w.r32(s + k));
+    let fine = [0, 8, 24, 16].map(|k| w.noted(s + k));
     let plain = w.r8(material) == 1;
-    let p = new_shape(w, plain, c);
+    let p = new_shape(w, plain, c, fine);
     w.w32(0x8007_e278, 0);
     paint(w, material, p);
 }

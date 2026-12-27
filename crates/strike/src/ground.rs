@@ -38,7 +38,8 @@ pub fn find_view(w: &mut impl Host) {
     let yaw = w.i32(YAW);
     w.set(ACROSS, yaw + 0x400);
     for (y, edge) in [(0x84, NEAR), (-0xa4, FAR)] {
-        for (k, x) in [-0xb0, -0x58, 0, 0x58, 0xb0].into_iter().enumerate() { land::screen_to_ground(w, x, y, edge + k as u32 * 12); }
+        let half = 0xb0 + w.margin();
+        for (k, x) in [-half, -half / 2, 0, half / 2, half].into_iter().enumerate() { land::screen_to_ground(w, x, y, edge + k as u32 * 12); }
     }
     let v = motion::heading_between(w, FAR, NEAR);
     w.w32(LEFT_EDGE, v);
@@ -201,6 +202,8 @@ pub fn list_patches(w: &mut impl Host) {
     let eye = w.vec(EYE);
     let flagged = w.r32(FLAGGED) != 0;
     let mut n = 0u32;
+    let margin = w.margin();
+    let screen = (clip::SCREEN.0 + 2 * margin, clip::SCREEN.1);
     let mut z = z0;
     while z < z1 {
         let row = ((0x1ff - (z >> 16 & 0x1ff)) >> 1) as u32 * 2;
@@ -215,8 +218,8 @@ pub fn list_patches(w: &mut impl Host) {
                 ((across + c as i32 * 0x100) as u32 & 0xffff | (((h << 13) - eye[1] >> 8) as u32) << 16, depth - r as i32 * 0x100)
             };
             let four = [point(0, 0), point(0, 2), point(2, 2), point(2, 0)];
-            let s = project_four(w, four).map(|s| (s as i16 as i32, s as i32 >> 16));
-            if [(0, 1), (1, 2), (2, 3), (0, 3)].into_iter().any(|(a, b)| clip::line_visible(s[a], s[b], clip::SCREEN)) {
+            let s = project_four(w, four).0.map(|s| (s as i16 as i32 + margin, s as i32 >> 16));
+            if [(0, 1), (1, 2), (2, 3), (0, 3)].into_iter().any(|(a, b)| clip::line_visible(s[a], s[b], screen)) {
                 w.w32(PATCHES + n * 4, row | col << 16);
                 n += 1;
             }
@@ -226,14 +229,15 @@ pub fn list_patches(w: &mut impl Host) {
     }
     w.w16(PATCH_COUNT, n as u16);
 }
-fn project_four(w: &mut impl Host, p: [(u32, i32); 4]) -> [u32; 4] {
+fn project_four(w: &mut impl Host, p: [(u32, i32); 4]) -> ([u32; 4], [[f32; 3]; 4]) {
     for k in 0..3 { w.gte_put(k * 2, p[k].0); w.gte_put(k * 2 + 1, p[k].1 as u32); }
     w.gte_run(RTPT);
     let s = [12, 13, 14].map(|k| w.gte_get(k));
+    let e = [12, 13, 14].map(|k| w.exact(k));
     w.gte_put(0, p[3].0);
     w.gte_put(1, p[3].1 as u32);
     w.gte_run(RTPS);
-    [s[0], s[1], s[2], w.gte_get(14)]
+    ([s[0], s[1], s[2], w.gte_get(14)], [e[0], e[1], e[2], w.exact(14)])
 }
 
 fn use_view(w: &mut impl Host) { matrix::use_matrix(w, VIEW, 0, 8); matrix::lens(w, 0x78); }
@@ -342,14 +346,14 @@ fn draw_cell(w: &mut impl Host, at: [i32; 2]) {
     let p = draw::slot(w);
     w.w8(p + 3, 12);
     let spots = if turned { [0x1c, 4, 0x10, 0x28] } else { [4, 0x10, 0x28, 0x1c] };
-    let screen = project_four(w, points);
+    let (screen, exact) = project_four(w, points);
     for k in 0..4 {
         let v = (w.u8(place[k] + 2) as i32).wrapping_add(w.i8(place[k] + 4));
         let shade = w.r32(SHADES + if v as u32 > 0xff { 0xff } else { v as u32 } * 4);
         w.w32(p + spots[k], if spots[k] == 4 { shade | 0x3c00_0000 } else { shade });
         if k == 1 { let code = w.r8(p + 7); w.w8(p + 7, code & 0xfd); }
     }
-    for k in 0..3 { w.w32(p + spots[k] + 4, screen[k]); }
+    for k in 0..3 { w.w32(p + spots[k] + 4, screen[k]); w.note(p + spots[k] + 4, exact[k]); }
     let page = texture::ground_at(w, col, row);
     if page == 0 { w.add(0x8007_e58c, -0x34); return; }
     let (u, v) = ((col & 1) * 16 + (w.u16(page + 16) & 0x3f), w.u16(page + 8) + (row & 1) * 16 & 0xff);
@@ -358,6 +362,7 @@ fn draw_cell(w: &mut impl Host, at: [i32; 2]) {
     let uv = if turned { [at(1, 0), at(1, 1) | id, at(0, 0), at(0, 1)] } else { [at(0, 0), at(1, 0) | id, at(0, 1), at(1, 1)] };
     for k in 0..4 { w.w32(p + 0xc + k * 12, uv[k as usize]); }
     w.w32(p + spots[3] + 4, screen[3]);
+    w.note(p + spots[3] + 4, exact[3]);
     draw::done(w);
 }
 
