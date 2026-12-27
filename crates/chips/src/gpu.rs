@@ -34,6 +34,8 @@ pub struct Record {
     pub events: Vec<Event>,
     /// Exact places of the corners in the next command, by word: x, y and depth. Without one a corner is where its word says.
     pub fine: Vec<Option<[f32; 3]>>,
+    /// Edge of a wide picture that the next shape belongs to: -1 left, 1 right.
+    pub side: i8,
     /// 64 x 64 squares of video memory changed since they were last recorded.
     changed: u128,
 }
@@ -61,6 +63,7 @@ pub struct Shape {
     pub page: u32,
     pub palette: u32,
     pub window: [u32; 4],
+    pub side: i8,
 }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Corner { pub at: [f32; 2], /** 0 if not known. */ pub depth: f32, pub rgb: [u8; 3], pub uv: [f32; 2] }
@@ -245,7 +248,7 @@ impl Gpu {
             let [x, y, depth] = r.fine.get(*word).copied().flatten().unwrap_or([k.x as f32, k.y as f32, 0.0]);
             Corner { at: [x + off[0] as f32, y + off[1] as f32], depth, rgb: k.c.map(|c| c as u8), uv: [k.u as f32, k.v as f32] }
         }).collect();
-        r.events.push(Event::Shape(Shape { corners, clip, textured: p.tex, raw: p.raw, blend: p.semi.then_some((p.page >> 5 & 3) as u8), page: p.page, palette: p.clut, window }));
+        r.events.push(Event::Shape(Shape { corners, clip, textured: p.tex, raw: p.raw, blend: p.semi.then_some((p.page >> 5 & 3) as u8), page: p.page, palette: p.clut, window, side: r.side }));
         let (x0, y0) = ((xs.0 + off[0]).max(clip[0]), (ys.0 + off[1]).max(clip[1]));
         r.change(x0, y0, (xs.1 + off[0]).min(clip[2]) - x0 + 1, (ys.1 + off[1]).min(clip[3]) - y0 + 1);
     }

@@ -1,5 +1,5 @@
 //! The front end's pages: passwords, weapons, controls, volume, and the story files.
-use crate::{draw::*, host::Host, list, math, menu::{self, *}, panel, strings};
+use crate::{wording, draw::*, host::Host, list, math, menu::{self, *}, panel, strings};
 
 fn copy(w: &mut impl Host, to: u32, from: u32, n: u32) { for k in 0..n { let v = w.r8(from + k); w.w8(to + k, v); } }
 fn editing(w: &mut impl Host, p: u32) -> bool { w.r32(p + 20) == 1 }
@@ -263,15 +263,15 @@ const LAYOUT: u32 = 0x800a_4b08;
 /// (0x8009d05c)
 pub fn draw_controls(w: &mut impl Host) {
     const LINES: u32 = 0x800a_4b6c;
+    let own = w.key_name(wording::CROSS).is_some();
     let r = w.push(8);
     for (k, o) in [2, 4, 14, 16].into_iter().enumerate() { let v = w.r16(CONTROLLER + o); w.w16(r + k as u32 * 2, v); }
-    rect(w, 0, r);
-    picture(w, CONTROLLER);
+    if !own { rect(w, 0, r); picture(w, CONTROLLER); }
     for (k, v) in [0x68, 0x44, 0x72, 0x11].into_iter().enumerate() { w.w16(r + k as u32 * 2, v); }
     outline(w, 0x16_8191, r);
     w.pop(8);
     let mut p = LINES + 2;
-    for _ in 0..w.u16(LINES) {
+    for _ in 0..if own { 0 } else { w.u16(LINES) } {
         let n = w.u16(p);
         p += 2;
         for _ in 1..n {
@@ -287,6 +287,7 @@ pub fn draw_controls(w: &mut impl Host) {
     let title = match layout { 1 => 0x3d, 2 => 0x3e, 3 => 0x3f, 4 => 0x41, _ => 0x3c };
     panel::named_text(w, title, 0xa0, 0x43);
     strings::font(w, FONT);
+    if own { return wording::controls(w, layout); }
     if layout == 4 { return; }
     let (up, down) = if matches!(layout, 2 | 3) { (0x45, 0x46) } else { (0x47, 0x48) };
     let fire = if matches!(layout, 1 | 3) { [0x4b, 0x44, 0x4a, 0x49] } else { [0x49, 0x4b, 0x44, 0x4a] };

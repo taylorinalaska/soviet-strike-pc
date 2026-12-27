@@ -8,7 +8,7 @@ const USED: u32 = 0x8007_e6f8;
 const LIMIT: u32 = 0x8007_e5e0;
 
 /// Take the next slot.
-pub fn slot(w: &mut impl Host) -> u32 { let p = w.r32(NEXT); w.add(NEXT, SLOT); p }
+pub fn slot(w: &mut impl Host) -> u32 { let p = w.r32(NEXT); w.add(NEXT, SLOT); w.placed(p); p }
 /// Count a finished shape, and draw the buffer early if it is full. (0x80013778 flushes)
 pub fn done(w: &mut impl Host) { if w.add(USED, 1) >= w.i32(LIMIT) { w.call(0x8001_3778, &[]); } }
 

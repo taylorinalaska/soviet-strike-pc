@@ -243,14 +243,20 @@ impl Renderer {
         }
         // Whole-width dimming and backgrounds reach the edges of a wide picture.
         let mut everywhere = world;
-        if !world && !s.textured && x0 <= 0.0 && x1 >= (WIDE - 1) as f32 {
+        if !world && s.side == 0 && !s.textured && x0 <= 0.0 && x1 >= (WIDE - 1) as f32 {
             everywhere = true;
             let m = self.look.margin() as f32 + 1.0;
             for k in &mut c { if k.at[0] == x0 { k.at[0] -= m; } if k.at[0] == x1 { k.at[0] += m; } }
         }
-        if !world && s.textured && s.blend.is_none() { self.beside(k, [[x0, y0], [x1, y1]]); }
+        if !world && s.side == 0 && s.textured && s.blend.is_none() { self.beside(k, [[x0, y0], [x1, y1]]); }
         let flags = s.page & 0x1ff | if s.textured { TEXTURED } else { 0 } | if s.raw { RAW } else { 0 } | if world { WORLD } else { 0 };
         let window = s.window[0] | s.window[1] << 5 | s.window[2] << 10 | s.window[3] << 15;
+        // Readouts at the edges of a wide picture.
+        if !world && s.side != 0 {
+            everywhere = true;
+            let m = (self.look.width as f32 * HIGH as f32 / self.look.height as f32 - WIDE as f32).max(0.0) / 2.0 * s.side as f32;
+            for k in &mut c { k.at[0] += m; }
+        }
         let clip = if everywhere { [i32::MIN, s.clip[1], i32::MAX, s.clip[3]] } else { s.clip };
         match s.blend {
             None => self.quad(k, &c, Paint::Solid, flags, s.palette, window, limits, clip),

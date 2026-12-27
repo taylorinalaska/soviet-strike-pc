@@ -20,6 +20,8 @@ const PROGRAM: &str = "SLUS_000.61";
 /// The first word of the overlay area says which half of the program is loaded; 5 is the game.
 const OVERLAY: u32 = 0x8009_7f44;
 
+/// Where texts in other words are, beyond the original's memory.
+const TEXTS: usize = 0x8100_0000;
 /// Unwinds the game when it is closed.
 struct Closed;
 type Native = fn(&mut Pc, &[u32; 12]) -> u32;
@@ -55,6 +57,13 @@ pub struct Pc {
     pub margin: i32,
     /// Unrounded places of corners, each with the packed corner it belongs to, by word of memory.
     exact: Vec<(u32, [f32; 3])>,
+    /// Edge of a wide picture that flat shapes belong to now, and those of the shapes in memory, by word.
+    side: i8,
+    sides: Vec<i8>,
+    /// The player's names for the console's buttons, by bit. Empty: keep the original's texts.
+    pub key_names: Vec<(u16, String)>,
+    /// Texts in other words, 128 bytes each.
+    texts: Vec<u8>,
     /// Work at the end of each frame; false closes the game.
     each: Option<EachFrame>,
 }
@@ -76,7 +85,7 @@ impl Pc {
     pub fn new(disc: Disc, saves: PathBuf) -> Result<Pc, String> {
         let mut pc = Pc { ram: vec![0; 0x20_0000], scratch: vec![0; 1024], sp: 0, gte: Gte::default(), gpu: Gpu::new(), spu: Spu::new(), disc, tables: None, clock: 0,
             next_sample: TICKS_PER_SAMPLE, next_frame: 240 * 2153, frame: 0, audio: vec![], clip: VecDeque::new(), decoded: VecDeque::new(), pad: 0, pads_at: None, pads_on: false,
-            on_frame: 0, on_sound: 0, seed: 0, saves, margin: 0, exact: vec![], each: None };
+            on_frame: 0, on_sound: 0, seed: 0, saves, margin: 0, exact: vec![], side: 0, sides: vec![0; 0x8_0000], key_names: vec![], texts: vec![0; 512 * 128], each: None };
         let (at, size) = pc.find_file(PROGRAM).ok_or(format!("{PROGRAM} is not on the disc"))?;
         let exe = pc.bytes((at - LEAD_IN) as u64, size);
         let word = |o: usize| u32::from_le_bytes(exe[o..o + 4].try_into().unwrap());
@@ -159,6 +168,7 @@ impl Pc {
         let p = (a & 0x1fff_ffff) as usize;
         if p < 0x80_0000 { let o = p & 0x1f_ffff; &mut self.ram[o..o + n] }
         else if (0x1f80_0000..0x1f80_0400).contains(&p) { let o = p & 0x3ff; &mut self.scratch[o..o + n] }
+        else if (TEXTS..TEXTS + 0x1_0000).contains(&(a as usize)) { let o = a as usize - TEXTS; &mut self.texts[o..o + n] }
         else { panic!("no memory at {a:08x}") }
     }
 }
@@ -219,9 +229,13 @@ impl Host for Pc {
             let near = |e: &(u32, [f32; 3])| (e.1[0] - *v as i16 as f32).abs() <= 2.0 && (e.1[1] - (*v >> 16) as i16 as f32).abs() <= 2.0;
             fine.push(e.filter(near).map(|e| e.1));
         }
-        self.gpu.record.as_mut().unwrap().fine = fine;
+        let r = self.gpu.record.as_mut().unwrap();
+        r.fine = fine;
+        r.side = self.sides[first.saturating_sub(1)];
         self.screen_send(&words);
-        self.gpu.record.as_mut().unwrap().fine.clear();
+        let r = self.gpu.record.as_mut().unwrap();
+        r.fine.clear();
+        r.side = 0;
     }
     fn exact(&mut self, reg: usize) -> [f32; 3] { self.gte.exact[reg - 12] }
     fn note(&mut self, at: u32, place: [f32; 3]) {
@@ -235,6 +249,16 @@ impl Host for Pc {
         self.exact.get((at as usize & 0x1f_ffff) / 4).filter(|e| e.0 == v).map_or([0.0; 3], |e| e.1)
     }
     fn margin(&mut self) -> i32 { self.margin }
+    fn side(&mut self, side: i8) { self.side = side; }
+    fn placed(&mut self, at: u32) { self.sides[(at as usize & 0x1f_ffff) / 4] = self.side; }
+    fn key_name(&mut self, button: u16) -> Option<String> { self.key_names.iter().find(|n| n.0 == button).map(|n| n.1.clone()) }
+    fn keep_text(&mut self, k: u32, text: &str) -> u32 {
+        let at = k as usize * 128;
+        let mut t: Vec<u8> = text.chars().take(127).map(|c| c as u32 as u8).collect();
+        t.resize(128, 0);
+        self.texts[at..at + 128].copy_from_slice(&t);
+        (TEXTS + at) as u32
+    }
     fn screen_control(&mut self, word: u32) { self.gpu.gp1(word) }
     fn screen_take(&mut self) -> u32 { self.gpu.read() }
     fn random(&mut self) -> u32 { self.seed = self.seed.wrapping_mul(0x41c6_4e6d).wrapping_add(0x3039); self.seed >> 16 & 0x7fff }

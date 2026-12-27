@@ -1,5 +1,5 @@
 //! The PC's own menu, drawn over the game in the style of its menus: picture, sound, keys, and leaving the game.
-use crate::settings::{Settings, BUTTONS};
+use crate::settings::{pad_name, spoken, Settings, BUTTONS};
 use strike::{data, text::{Font, Glyph}};
 
 pub const WIDE: usize = 320;
@@ -130,21 +130,6 @@ impl Options {
         }
         c.0
     }
-}
-/// Pad buttons as they are marked on most pads for the PC.
-fn pad_name(n: &str) -> String {
-    match n {
-        "South" => "A", "East" => "B", "West" => "X", "North" => "Y", "LeftTrigger" => "LB", "RightTrigger" => "RB", "LeftTrigger2" => "LT", "RightTrigger2" => "RT", "Select" => "View", "Start" => "Menu",
-        "LeftThumb" => "Left Stick", "RightThumb" => "Right Stick", "LeftUp" => "Stick Up", "LeftDown" => "Stick Down", "LeftLeft" => "Stick Left", "LeftRight" => "Stick Right",
-        _ => return if let Some(way) = n.strip_prefix("DPad") { format!("Pad {way}") } else { spoken(n) },
-    }.into()
-}
-/// `KeyW` as `W`, `ArrowUp` as `Arrow Up`.
-fn spoken(n: &str) -> String {
-    let n = n.strip_prefix("Key").or(n.strip_prefix("Digit")).unwrap_or(n);
-    let mut out = String::new();
-    for c in n.chars() { if c.is_ascii_uppercase() && out.chars().last().is_some_and(|p| p.is_ascii_lowercase()) { out.push(' '); } out.push(c); }
-    out
 }
 struct Canvas(Vec<u8>);
 impl Canvas {

@@ -18,6 +18,8 @@ fn play() {
     fs::create_dir_all(&out).unwrap();
     let saves = std::env::var("SAVES").map_or(out.join("saves"), PathBuf::from);
     let mut pc = Pc::new(pc::open_disc(&root).unwrap(), saves).unwrap();
+    // WORDS=keys or WORDS=pad shows the PC's texts.
+    if let Ok(v) = std::env::var("WORDS") { pc.key_names = pc::settings::Settings::default().names(v == "pad"); }
     let t = std::time::Instant::now();
     let dir = out.clone();
     let heard = std::rc::Rc::new(std::cell::RefCell::new(vec![]));

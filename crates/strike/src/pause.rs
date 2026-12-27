@@ -5,7 +5,7 @@
 //! Entries are 0x60 bytes: +0 shape and +1 colour of the mark, +2 title, +4 title in the list, +6 text at the right,
 //! +8 when it is open, +12 group of objects, +16 what moves it to the next stage, +20 stages, +24 the stages.
 //! Stages are 0x24 bytes: +0 text, +2 film, +4 picture, +6 lines of facts, +8 the facts (left and right text).
-use crate::{action, archive, bindings, draw::{self, DISPLAYS, FLIP}, game, host::Host, level, math, pad, panel, player::SOUND, speech, strings};
+use crate::{wording, action, archive, bindings, draw::{self, DISPLAYS, FLIP}, game, host::Host, level, math, pad, panel, player::SOUND, speech, strings};
 
 const PAUSED: u32 = 0x8007_df94;
 pub const TABS: u32 = 0x8009_2fc8;
@@ -713,22 +713,34 @@ pub fn draw_frame(w: &mut impl Host) {
         let (x, name) = (w.i32(CENTRES + k * 4), w.r32(0x8007_5028 + k * 4));
         panel::named_text(w, name, x, 0x10);
     }
-    for k in 0..4 {
-        let m = w.i8(MODE);
-        let on = m == k as i32 || k == 3 && m == 1 && w.r32(MORE) != 0;
-        draw::text_colour(w, if on { 6 } else { 5 });
-        let (name, x) = (w.r32(0x8007_5038 + k * 4), w.i32(0x8007_5048 + k * 4));
-        strings::at(w, name, x, 0xd2);
-    }
     let (held, m) = (w.i8(PRESSED), w.i8(MODE));
-    let k = if held == 0 { 1 } else { 0 };
-    draw::picture(w, BUTTONS + k * 18);
-    let k = if held == 1 || m == 1 && w.r32(FILM_SEEN) == 0 { 3 } else { 2 };
-    draw::picture(w, BUTTONS + k * 18);
-    let k = if held == 2 { 5 } else { 4 };
-    draw::picture(w, BUTTONS + k * 18);
-    let k = if m != 1 { 8 } else if w.r32(MORE) != 0 && w.r32(SHOWN) != 0 { 7 } else if held == 3 { 7 } else { 6 };
-    draw::picture(w, BUTTONS + k * 18);
+    let more = w.r32(MORE) != 0;
+    let names: [u32; 4] = std::array::from_fn(|k| w.r32(0x8007_5038 + k as u32 * 4));
+    let on = |k: i32| m == k || k == 3 && m == 1 && more;
+    let film = m == 1 && w.r32(FILM_SEEN) == 0;
+    let next = m == 1 && (more && w.r32(SHOWN) != 0 || held == 3);
+    let own = w.key_name(wording::CROSS).is_some() && {
+        let t = names.map(|n| strings::by_number(w, n));
+        wording::pause_keys(w, [(wording::CROSS, t[0], on(0), Some(held == 0)), (wording::SQUARE, t[1], on(1), Some(held == 1 || film)),
+            (wording::TRIANGLE, t[2], on(2), Some(held == 2)), (wording::CIRCLE, t[3], on(3), (m == 1).then_some(next))])
+    };
+    if !own {
+        for k in 0..4 {
+            let m = w.i8(MODE);
+            let on = m == k as i32 || k == 3 && m == 1 && w.r32(MORE) != 0;
+            draw::text_colour(w, if on { 6 } else { 5 });
+            let (name, x) = (w.r32(0x8007_5038 + k * 4), w.i32(0x8007_5048 + k * 4));
+            strings::at(w, name, x, 0xd2);
+        }
+        let k = if held == 0 { 1 } else { 0 };
+        draw::picture(w, BUTTONS + k * 18);
+        let k = if held == 1 || m == 1 && w.r32(FILM_SEEN) == 0 { 3 } else { 2 };
+        draw::picture(w, BUTTONS + k * 18);
+        let k = if held == 2 { 5 } else { 4 };
+        draw::picture(w, BUTTONS + k * 18);
+        let k = if m != 1 { 8 } else if w.r32(MORE) != 0 && w.r32(SHOWN) != 0 { 7 } else if held == 3 { 7 } else { 6 };
+        draw::picture(w, BUTTONS + k * 18);
+    }
     draw_edges(w);
 }
 /// Copy the map into the picture being drawn. (0x80023798)

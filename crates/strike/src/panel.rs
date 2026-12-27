@@ -79,10 +79,11 @@ pub fn draw(w: &mut impl Host) {
         if w.r32(0x8007_e0f4) == 0 { w.w32(BLINK, 1); w.set(BLINK_AT, clock + 45); }
         if w.i32(BLINK_AT) <= clock { let v = w.r32(BLINK); w.w32(BLINK, (v == 0) as u32); w.set(BLINK_AT, clock + 45); }
     }
-    if w.r32(MODE) == 1 { gauges(w, r); }
     let paused = w.r32(0x8007_df94) != 0;
+    if w.r32(MODE) == 1 { gauges(w, r, !paused); }
     if w.r32(MODE) != 0 && !paused { compass(w); }
     if talking && !paused {
+        w.side(if base { -1 } else { 1 });
         const TEXT: u32 = 0x8008_3de8;
         if w.r8(TEXT) != 0 {
             let until = w.i32(HIDE_AT);
@@ -94,12 +95,15 @@ pub fn draw(w: &mut impl Host) {
         }
         let v = w.r32(CALLER);
         if v != !0 && w.r32(BLINK) != 0 && v.wrapping_sub(0x80) > 0x55 && v != 0xe0 { sprite(w, 0x8007_5bd4, 0, 0); }
+        w.side(0);
     }
     let v = face(w, r);
     w.w32(0x8007_e0f4, v as u32);
     w.pop(8);
 }
-fn gauges(w: &mut impl Host, r: u32) {
+/// `apart`: at the edges of a wide picture.
+fn gauges(w: &mut impl Host, r: u32, apart: bool) {
+    if apart { w.side(-1); }
     text_colour(w, BRIGHT);
     let mut k = 0;
     while k < w.i16(0x8007_5b2c) {
@@ -123,6 +127,7 @@ fn gauges(w: &mut impl Host, r: u32) {
     }
     text_colour(w, BRIGHT);
     const X: i32 = 0x12a;
+    if apart { w.side(1); }
     for k in 0..4 {
         let (s, wide) = (w.r32(0x8008_3d58 + k * 4), w.i32(0x8008_3d28 + k * 4));
         text_shadowed(w, s, X, 0x3c + k as i32 * 0x21, wide, BRIGHT);
@@ -139,6 +144,7 @@ fn gauges(w: &mut impl Host, r: u32) {
     readout(w, 0x8007_5d7c, load, X, 0x8a, None);
     let attempts = { let m = w.r32(0x8007_e6ec); w.i8(m) };
     readout(w, 0x8007_5d90, attempts, X, 0xab, None);
+    w.side(0);
 }
 /// Move on to the next waiting message when one has been shown long enough. (0x80038170)
 pub fn next_caller(w: &mut impl Host) {

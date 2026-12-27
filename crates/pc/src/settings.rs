@@ -38,6 +38,11 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// What the game calls each of the console's buttons: the first key or pad button that stands for it.
+    pub fn names(&self, pad: bool) -> Vec<(u16, String)> {
+        let list = if pad { &self.pads } else { &self.keys };
+        BUTTONS.iter().zip(list).map(|(b, l)| (b.0, l.first().map_or("?".into(), |n| if pad { pad_name(n) } else { short(n) }))).collect()
+    }
     pub fn parse(text: &str) -> Settings {
         let mut s = Settings::default();
         for line in text.lines() {
@@ -81,6 +86,30 @@ impl Settings {
     /// Give a key to a button alone; whatever had it loses it.
     pub fn bind(lists: &mut [Vec<String>; 14], button: usize, key: &str) { for l in lists.iter_mut() { l.retain(|k| k != key); } lists[button] = vec![key.into()]; }
 }
+/// Pad buttons as they are marked on most pads for the PC.
+pub fn pad_name(n: &str) -> String {
+    match n {
+        "South" => "A", "East" => "B", "West" => "X", "North" => "Y", "LeftTrigger" => "LB", "RightTrigger" => "RB", "LeftTrigger2" => "LT", "RightTrigger2" => "RT", "Select" => "View", "Start" => "Menu",
+        "LeftThumb" => "Left Stick", "RightThumb" => "Right Stick", "LeftUp" => "Stick Up", "LeftDown" => "Stick Down", "LeftLeft" => "Stick Left", "LeftRight" => "Stick Right",
+        _ => return if let Some(way) = n.strip_prefix("DPad") { format!("Pad {way}") } else { spoken(n) },
+    }.into()
+}
+/// `KeyW` as `W`, `ArrowUp` as `Arrow Up`.
+pub fn spoken(n: &str) -> String {
+    let n = n.strip_prefix("Key").or(n.strip_prefix("Digit")).unwrap_or(n);
+    let mut out = String::new();
+    for c in n.chars() { if c.is_ascii_uppercase() && out.chars().last().is_some_and(|p| p.is_ascii_lowercase()) { out.push(' '); } out.push(c); }
+    out
+}
+/// Short enough for the game's own screens.
+fn short(n: &str) -> String {
+    match n {
+        "ControlLeft" | "ControlRight" => "Ctrl", "ShiftLeft" | "ShiftRight" => "Shift", "AltLeft" | "AltRight" => "Alt", "Backspace" => "Bksp", "Escape" => "Esc", "Delete" => "Del", "Insert" => "Ins",
+        "PageUp" => "PgUp", "PageDown" => "PgDn", "Comma" => ",", "Period" => ".", "Slash" => "/", "Backslash" => "\\", "Semicolon" => ";", "Quote" => "'", "Minus" => "-", "Equal" => "=",
+        _ => { let n = n.strip_prefix("Arrow").unwrap_or(n); return if let Some(k) = n.strip_prefix("Numpad") { format!("Num{}", k.chars().take(3).collect::<String>()) } else { spoken(n) }; }
+    }.into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

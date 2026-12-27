@@ -59,6 +59,14 @@ pub trait Host {
     fn screen_shape(&mut self, at: u32, n: u32) { let words: Vec<u32> = (0..n).map(|k| self.r32(at + k * 4)).collect(); self.screen_send(&words); }
     /// Extra picture on each side, in the original's pixels.
     fn margin(&mut self) -> i32 { 0 }
+    /// What is drawn from now on belongs to the left (-1) or right (1) edge of a wide picture, or to the middle (0).
+    fn side(&mut self, _side: i8) {}
+    /// A flat shape is being made at this address.
+    fn placed(&mut self, _at: u32) {}
+    /// What the player calls a button of the console (its bit), if this is not one.
+    fn key_name(&mut self, _button: u16) -> Option<String> { None }
+    /// Keep a text (up to 127 letters) in memory outside the original's, by number below 512, and give its address.
+    fn keep_text(&mut self, _k: u32, _text: &str) -> u32 { unreachable!("only hosts with key names keep texts") }
     /// The next random number, 0 to 32767.
     fn random(&mut self) -> u32;
     /// Read a file of saved games; write one, and whether that worked.

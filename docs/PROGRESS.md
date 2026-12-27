@@ -68,8 +68,16 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
     (`Dx12SwapchainKind::DxgiFromVisual`); `View::ready` still asks again if a set-up is refused.
   - Now, in a window and in full screen, with flight, pause screen and repeated F11: 2067 to 2097 of 2101 frames shown, 1199 of 1201 undisturbed.
 - Opaque flat pictures that reach the edge (pause map, menu background) blacken a wide picture beside them (`Renderer::beside`).
-- Not done: PC texts instead of "Press X" and "Memory Card"; HUD at the edges of a wide picture. Not tried: a gamepad, a second screen (moving the window to a screen of another card keeps the first card),
-  computers with other graphics cards, sound by ear.
+- PC wording (`strike/src/wording.rs`): numbered texts that name console buttons or the memory card are shown in other words, with the player's own
+  key or, after a pad was used, its button. `Host::key_name` gives the names; without them (reference machine, pcrun) the original's texts and pictures
+  stay. The pause screen has keys in boxes and the controls page a list instead of the console's controller. A text changed by a mod is left alone.
+  `WORDS=keys` or `WORDS=pad` switches it on in pcrun.
+- `Host::side` marks flat shapes that belong to an edge of a wide picture: weapons left; fuel, armour, load and attempts right; messages on their own side.
+  On the pause screen the readouts stay in the middle, over the map.
+- Open: memory use. Steady at about 345 MB in menus and films and 400 MB in flight, but 737 MB after switching full screen twelve times. Not yet known
+  whether it keeps growing with every switch.
+- Not tried: a gamepad, a second screen (moving the window to a screen of another card keeps the first card), computers with other graphics
+  cards, sound by ear. The texts about creating a save file were not seen on screen, only tested as words.
 
 ## Porting a function
 1. Write it in `crates/strike` as plain Rust, with the original address in its doc comment.

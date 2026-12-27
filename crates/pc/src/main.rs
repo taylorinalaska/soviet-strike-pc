@@ -25,6 +25,8 @@ struct Shared {
     /// Buttons down now, extra picture on each side, whether the fine picture is wanted.
     pad: u16,
     margin: i32,
+    /// New names for the buttons.
+    names: Option<Vec<(u16, String)>>,
     sharp: bool,
     stopped: bool,
     closing: bool,
@@ -90,7 +92,7 @@ fn play(root: PathBuf, limit: Option<u64>, window: bool) -> Result<(), Error> {
     })?;
     let volume = Arc::new(std::sync::atomic::AtomicU32::new(settings.volume));
     let _speakers = start_sound(sound, volume.clone()).map_err(|e| eprintln!("no sound: {e}")).ok();
-    let mut app = App { root, saved: settings.clone(), settings, limit, link: link.clone(), volume, view: None, options: None, keys: HashSet::new(), pads: gilrs::Gilrs::new().ok(), pad_was: HashSet::new(), front: true, mouse: Default::default(), start: Instant::now(), failed: None, drawn: 0 };
+    let mut app = App { root, saved: settings.clone(), settings, limit, link: link.clone(), volume, view: None, options: None, keys: HashSet::new(), pads: gilrs::Gilrs::new().ok(), pad_was: HashSet::new(), with_pad: false, front: true, mouse: Default::default(), start: Instant::now(), failed: None, drawn: 0 };
     events.run_app(&mut app)?;
     lock(&link).closing = true;
     link.1.notify_all();
@@ -125,10 +127,11 @@ fn run_game(root: &Path, link: &Link, note: &EventLoopProxy<Note>, sound: &Sound
         s.frames = p.frame;
         let _ = note.send_event(Note::Frame);
         let stopped = s.stopped && !s.closing;
-        let s = link.1.wait_while(s, |s| s.stopped && !s.closing).unwrap_or_else(|e| e.into_inner());
+        let mut s = link.1.wait_while(s, |s| s.stopped && !s.closing).unwrap_or_else(|e| e.into_inner());
         if stopped { next = Instant::now(); }
         p.pad = s.pad;
         p.margin = s.margin;
+        if let Some(n) = s.names.take() { p.key_names = n; }
         if s.sharp != p.gpu.record.is_some() { p.gpu.record = s.sharp.then(Record::everything); }
         let closing = s.closing;
         drop(s);
@@ -171,6 +174,8 @@ struct App {
     keys: HashSet<String>,
     pads: Option<gilrs::Gilrs>,
     pad_was: HashSet<String>,
+    /// Was a pad used last? The game's texts name its buttons then.
+    with_pad: bool,
     /// Is this window the one in front?
     front: bool,
     mouse: PhysicalPosition<f64>,
@@ -235,6 +240,7 @@ impl App {
         let mut s = lock(&self.link);
         s.pad = if open || behind { 0 } else { keys };
         s.stopped = open || behind;
+        s.names = Some(self.settings.names(self.with_pad));
         drop(s);
         self.link.1.notify_all();
         if let Some(v) = &self.view { v.window.set_cursor_visible(open || !self.settings.full_screen); }
@@ -264,7 +270,7 @@ impl App {
     fn key(&mut self, at: &ActiveEventLoop, code: KeyCode, down: bool, repeat: bool) {
         let name = format!("{code:?}");
         let alt = self.keys.contains("AltLeft") || self.keys.contains("AltRight");
-        if down { if !repeat { self.keys.insert(name.clone()); } } else { self.keys.remove(&name); return self.steer(); }
+        if down { self.with_pad = false; if !repeat { self.keys.insert(name.clone()); } } else { self.keys.remove(&name); return self.steer(); }
         if !repeat && (code == KeyCode::F11 || code == KeyCode::Enter && alt) { self.keys.remove("Enter"); self.settings.full_screen ^= true; self.apply(); self.save(); return self.steer(); }
         let Some(o) = &mut self.options else { return };
         if o.wants_key() {
@@ -290,6 +296,7 @@ impl App {
         if now == self.pad_was { return; }
         let new: Vec<String> = now.difference(&self.pad_was).cloned().collect();
         self.pad_was = now;
+        if !new.is_empty() { self.with_pad = true; }
         if let Some(o) = &mut self.options { if o.open {
             if o.wants_pad() { if let Some(n) = new.first() { o.bind(&mut self.settings, Some(n)); self.redraw(); } return; }
             for n in new {

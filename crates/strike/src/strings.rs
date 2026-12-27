@@ -1,5 +1,5 @@
 //! The game's texts by number, breaking them into lines, and fonts and palettes in video memory.
-use crate::{draw::{self, *}, host::Host, panel, texture};
+use crate::{draw::{self, *}, host::Host, panel, texture, wording};
 
 /// Text file and the palettes for text: page, and its place.
 const TEXTS: u32 = 0x8007_e19c;
@@ -23,7 +23,7 @@ pub fn entry(w: &mut impl Host, file: u32, k: u32) -> u32 {
     r
 }
 /// A text by number. (0x80051368)
-pub fn by_number(w: &mut impl Host, k: u32) -> u32 { let f = w.r32(TEXTS); entry(w, f, k) }
+pub fn by_number(w: &mut impl Host, k: u32) -> u32 { let f = w.r32(TEXTS); let s = entry(w, f, k); wording::shown(w, k, s) }
 /// (0x800513b0)
 pub fn at(w: &mut impl Host, k: u32, x: i32, y: i32) { let s = by_number(w, k); text_at(w, s, x, y); }
 /// (0x80051954)

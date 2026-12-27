@@ -45,6 +45,7 @@ pub mod combat;
 pub mod junction;
 pub mod voices;
 pub mod weapon;
+pub mod wording;
 pub mod wreck;
 pub mod panel;
 pub mod person;
