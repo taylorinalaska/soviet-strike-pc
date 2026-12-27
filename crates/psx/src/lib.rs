@@ -39,6 +39,11 @@ pub struct Machine {
     pub istat: u32,
     pub imask: u32,
     pub cyc: u64,
+    /// Time each instruction takes, in percent of the normal; 0 is also normal. For timing experiments.
+    #[serde(skip)]
+    pub pace: u32,
+    #[serde(skip)]
+    pub(crate) pace_rest: u64,
     pub(crate) next_tick: u64,
     pub(crate) next_line: u64,
     pub(crate) next_sample: u64,
@@ -99,7 +104,7 @@ impl Machine {
             r, hi: 0, lo: 0, pc, npc: pc + 4, sr: 0x4000_0401, cause: 0, epc: 0, ld: (0, 0), wr: 0,
             ram, scratch: vec![0; 1024], gte: Default::default(), gpu: gpu::Gpu::new(), spu: spu::Spu::new(),
             cd: cd::Cd::new(disc), mdec: Default::default(), dma: Default::default(), timers: Default::default(),
-            istat: 0, imask: 0, cyc: 0, next_tick: 0, next_line: LINE_CYC, next_sample: 768, line: 0, frame: 0,
+            istat: 0, imask: 0, cyc: 0, pace: 0, pace_rest: 0, next_tick: 0, next_line: LINE_CYC, next_sample: 768, line: 0, frame: 0,
             bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false, trial: None, frame_fill: None, watch: None, recorded: None,
         }
     }

@@ -10,6 +10,7 @@ pub mod list;
 pub mod matrix;
 pub mod model;
 pub mod motion;
+pub mod music;
 pub mod nearest;
 pub mod object;
 pub mod pad;

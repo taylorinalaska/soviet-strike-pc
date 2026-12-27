@@ -20,10 +20,16 @@ impl Machine {
         let i = u32::from_le_bytes(self.ram[o..o + 4].try_into().unwrap());
         self.pc = self.npc;
         self.npc = self.npc.wrapping_add(4);
+        let began = self.cyc;
         self.cyc += 1;
         let pend = std::mem::replace(&mut self.ld, (0, 0));
         self.wr = 0;
         self.exec(pc, i, pend);
+        if self.pace != 0 && self.cyc > began {
+            let t = (self.cyc - began) * self.pace as u64 + self.pace_rest;
+            self.cyc = began + t / 100;
+            self.pace_rest = t % 100;
+        }
         if pend.0 != 0 && pend.0 != self.wr && pend.0 != self.ld.0 { self.r[pend.0 as usize] = pend.1; }
     }
     pub(crate) fn commit_load(&mut self) {

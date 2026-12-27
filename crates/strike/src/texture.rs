@@ -124,3 +124,138 @@ pub fn page_for(w: &mut impl Host, pixels: u32, k: u32, wide: i32, high: i32, ex
     }
     page
 }
+
+// Ground pictures are kept compressed: DCT blocks as the console's decoder takes them, with the
+// codes packed again. Each picture gives four 32 x 32 textures, decoded in two halves of 16 columns.
+
+/// Decoded pixels, and the record of what they are for: pages at +0x18 to +0x24.
+const PIXELS: u32 = 0x8007_e388;
+const JOB: u32 = 0x8007_e3a4;
+const RECT: u32 = 0x8007_e39c;
+/// Kind of job: 3 is a ground picture, 1 one in columns, 2 one that wraps around.
+const KIND: u32 = 0x8007_e360;
+const WAITING: u32 = 0x8007_e354;
+const COLUMN_BYTES: u32 = 0x8007_e370;
+const COLUMN: u32 = 0x8007_e374;
+const LOAD_IMAGE: u32 = 0x8005_d814;
+
+/// Unpack a compressed picture into decoder codes; true if the size is wrong. The packed codes are
+/// a tree of up to 17 bits in two tables, entries of length and code; 0x7c1f stands for a plain
+/// 16-bit code and 0xfe00 ends a block, which is followed by 10 bits of the next one's average.
+/// (0x8004b290)
+pub fn unpack(w: &mut impl Host, from: u32, to: u32) -> bool {
+    const BLOCKS: u32 = 0x8007_e5e4;
+    let (long, short) = (w.r32(0x8007_e178), w.r32(0x8007_e174));
+    let mut blocks = 0;
+    for k in [0, 2] { let v = w.r16(from + k); w.w16(to + k, v); }
+    let scale = (w.u16(from + 4) << 10) as u16;
+    let mut p = from + 12;
+    let mut bits = (w.u16(from + 8) << 16 | w.u16(from + 10)) << 10;
+    let mut used = 10;
+    let v = w.r16(from + 8);
+    w.w16(to + 4, scale | v >> 6);
+    let mut out = to + 6;
+    let refill = |w: &mut _, bits: &mut u32, used: &mut u32, p: &mut u32| if *used & 16 != 0 { *used &= 15; *bits |= Host::u16(w, *p) << *used; *p += 2; };
+    loop {
+        let e = if bits >> 19 < 32 {
+            let e = long + (bits >> 15) * 4;
+            bits <<= 8;
+            used += 8;
+            refill(w, &mut bits, &mut used, &mut p);
+            e
+        } else { short + (bits >> 19) * 4 };
+        let n = w.u16(e);
+        bits <<= n & 31;
+        used += n;
+        refill(w, &mut bits, &mut used, &mut p);
+        let code = w.r16(e + 2);
+        if code == 0x7c1f {
+            w.w16(out, (bits >> 16) as u16);
+            bits = bits << 16 | w.u16(p) << used;
+            p += 2;
+            out += 2;
+            continue;
+        }
+        w.w16(out, code);
+        out += 2;
+        if code != 0xfe00 { continue; }
+        blocks += 1;
+        used += 10;
+        if bits >> 22 == 0x1ff { break; }
+        w.w16(out, scale | (bits >> 22) as u16);
+        out += 2;
+        bits <<= 10;
+        refill(w, &mut bits, &mut used, &mut p);
+    }
+    w.w32(BLOCKS, blocks);
+    let mut size = out.wrapping_sub(4).wrapping_sub(to);
+    while size & 0x7f != 0 { w.w16(out, 0xfe00); out += 2; size += 2; }
+    w.u16(to) << 2 != size
+}
+/// Start decoding a ground picture. The decoder calls `picture_ready` when it is done. (0x80039988)
+pub fn decode(w: &mut impl Host, from: u32, job: u32, pixels: u32, codes: u32) -> bool {
+    w.w32(KIND, 3);
+    w.add(WAITING, 1);
+    unpack(w, from, codes);
+    // Wait for the decoder to be free; start it afresh if it does not answer.
+    if w.call(0x8003_9c58, &[]) == 0 || w.call(0x8003_9cb4, &[]) == 0 { w.call(0x8007_267c, &[0]); }
+    w.w16(RECT + 6, 0x20);
+    w.w32(0x8007_e358, 1);
+    let wide = w.r16(COLUMN);
+    w.w16(RECT + 4, wide);
+    w.w32(PIXELS, pixels);
+    w.w32(JOB, job);
+    let mode = w.r32(0x8007_e364).wrapping_add(w.r32(0x8007_e368));
+    w.call(0x8007_27ac, &[codes, mode]);
+    w.w32(0x8007_e35c, 1);
+    let size = w.r32(0x8007_e37c);
+    w.call(0x8007_2828, &[pixels, size]);
+    w.call(0x8007_2848, &[0]) != 0
+}
+/// (0x80039ca8)
+pub fn codes_taken(w: &mut impl Host) { w.w32(0x8007_e358, 0); }
+/// Send a decoded picture to video memory. (0x80039d04)
+pub fn picture_ready(w: &mut impl Host) {
+    let mut p = w.r32(PIXELS);
+    match w.r32(KIND) {
+        3 => for k in 0..4 {
+            let job = w.r32(JOB);
+            let page = w.r32(job + 0x18 + k * 4);
+            if page == 0 { continue; }
+            let from = w.r32(PIXELS);
+            let step = w.r32(COLUMN_BYTES);
+            w.w32(job + 0x18 + k * 4, 0);
+            w.w32(job + 8 + k * 4, !0);
+            let p = from + if k & 1 != 0 { step * 2 } else { 0 } + if k & 2 != 0 { step >> 1 } else { 0 };
+            let (x, y) = (w.r16(page + 16), w.r16(page + 8));
+            w.w16(RECT, x);
+            w.w16(RECT + 2, y);
+            column(w, p);
+            w.call(LOAD_IMAGE, &[RECT, p + step]);
+        },
+        1 => { let step = w.r32(COLUMN_BYTES); for _ in 0..w.r32(0x8007_e398) { column(w, p); p += step; } }
+        2 => {
+            const LEFT: u32 = 0x8007_e384;
+            let (top, high, row) = (w.r32(0x8007_e390), w.r32(0x8007_e394), w.r32(0x8007_e378));
+            while w.r32(LEFT) != 0 {
+                let room = high.wrapping_sub(w.u16(RECT + 2).wrapping_sub(top)) as u16;
+                let left = w.i32(LEFT) << 4;
+                let n = if left < room as i16 as i32 { left as u16 } else { room };
+                w.w16(RECT + 6, n);
+                w.call(LOAD_IMAGE, &[RECT, p]);
+                w.add(LEFT, -(n as i16 as i32 >> 4));
+                let y = w.r16(RECT + 2).wrapping_add(n);
+                w.w16(RECT + 2, y);
+                p = p.wrapping_add(row.wrapping_mul(n as i16 as u32));
+                if high <= (y as i16 as u32).wrapping_sub(top) { w.w16(RECT + 2, top as u16); next_column(w); }
+            }
+            w.w32(0x8007_e35c, 0);
+            return;
+        }
+        _ => { w.w32(0x8007_e35c, 0); return; }
+    }
+    if w.add(WAITING, -1) == 1 { w.w32(KIND, 0); }
+    w.w32(0x8007_e35c, 0);
+}
+fn next_column(w: &mut impl Host) { let x = w.r16(RECT).wrapping_add(w.r16(COLUMN)); w.w16(RECT, x); }
+fn column(w: &mut impl Host, p: u32) { w.call(LOAD_IMAGE, &[RECT, p]); next_column(w); }

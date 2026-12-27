@@ -22,7 +22,7 @@ pub fn stats() -> BTreeMap<u32, Stat> { STATS.with(|s| s.borrow().clone()) }
 /// Record a library call, or run it when nothing is recording.
 fn library(m: &mut Machine) {
     let addr = m.hook_addr;
-    if m.recorded.is_none() { return run_original(m, addr); }
+    if m.recorded.is_none() { m.give_up_if_trial(); return run_original(m, addr); }
     let a = [m.r[4], m.r[5], m.r[6], m.r[7]];
     m.r[2] = 0;
     let hash = LIBRARY.with(|l| l.get()).map_or(0, |f| f(m, addr));

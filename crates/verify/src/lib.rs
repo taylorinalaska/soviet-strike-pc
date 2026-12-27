@@ -454,6 +454,103 @@ pub const COMMON: &[Native] = natives! {
     0x80023ec4 spawn::take_model(0) true;
     0x8004d520 timer::check_zone(0) false;
     0x8004d4dc timer::rouse(0) true;
+    0x80058a64 music::random(0) true;
+    0x80058a9c music::between(0 1) true;
+    0x80058620 music::chunk(0 1 2 3) true;
+    0x800588b4 music::after_chunk(0) true;
+    0x800584a0 music::part_kind(0) true;
+    0x80058418 music::free_player(0 1) true;
+    0x800583b4 music::find(0 1 2) true;
+    0x80058354 music::section(0 1 2) true;
+    0x80057320 music::state(0 1 2) true;
+    0x80058d50 music::queue_full(0) true;
+    0x80058c84 music::queue_add(0 1) true;
+    0x80058d00 music::queue_take(0 1) true;
+    0x800570d4 music::start(0 1 2 3 4) false;
+    0x8005715c music::start_now(0) false;
+    0x80057444 music::follow(0 1 2 3 4) false;
+    0x800574c0 music::follow_none(0 1 2) false;
+    0x80057168 music::leave(0 1 2) false;
+    0x800574f0 music::mix(0 1 2 3) false;
+    0x80057260 music::pause(0 1) false;
+    0x800572a0 music::resume(0 1) false;
+    0x80057604 music::leave_all(0) false;
+    0x800572e8 music::hush(0 1 2) false;
+    0x80057d08 music::hush_paused(0) false;
+    0x80057d88 music::end_notes(0 1 2 3) false;
+    0x800584f4 music::add_note(0 1) true;
+    0x80057fb0 music::prepare(0 1 2) false;
+    0x800579ec music::seek(0 1) false;
+    0x80057b24 music::advance(0) true;
+    0x800576e8 music::update(0) false;
+    0x80059db0 music::curve(0 1 2) true;
+    0x80059c28 music::begin(0 1 2 3) false;
+    0x80059cf8 music::catch_up(0 1 2) true;
+    0x80059e78 music::end_own_notes(0) false;
+    0x80059d70 music::finish(0) false;
+    0x800580a0 music::pass_on(0 1) false;
+    0x80059a60 music::strike(0 1) false;
+    0x8005a59c music::rewind(0) false;
+    0x80059ed8 music::steps_start(0 1 2 3 4) false;
+    0x8005a048 music::steps_seek(0 1 2) true;
+    0x8005a104 music::steps_stop(0) false;
+    0x8005a274 music::choose_note(0 1) true;
+    0x80058ddc music::track_set(0 1) false;
+    0x80059944 music::take_track(0) true;
+    0x800599a0 music::free_track(0 1) false;
+    0x8005902c music::long_number(0 1 2) true;
+    0x80058de8 music::track_begin(0 1) true;
+    0x80058e4c music::track_again(0 1) true;
+    0x800598c8 music::track_message(0 1 2) false;
+    0x80058e7c music::track_play(0 1 2) true;
+    0x80059230 music::tracks_start(0 1 2 3 4) false;
+    0x80059618 music::tracks_load(0 1) true;
+    0x80059324 music::tracks_seek(0 1 2) true;
+    0x80059414 music::tracks_stop(0) false;
+    0x80059490 music::tracks_play(0 1) true;
+    0x8004f4c8 sound::random(0) true;
+    0x8004f500 sound::between(0 1) true;
+    0x8004f534 sound::any_pitch(0) true;
+    0x8004ffd4 sound::pitch(0 1) true;
+    0x8004f58c sound::bend(0 1) true;
+    0x8004e304 sound::master(0) true;
+    0x8004e324 sound::set_master(0 1) false;
+    0x800274a4 sound::set_effects_level(0) false;
+    0x80027498 sound::music_level() true;
+    0x80027414 sound::set_music_level(0) true;
+    0x8002733c sound::fill_curve() false;
+    0x8004e55c sound::note(0 1) true;
+    0x80025d38 sound::note(0 1) true;
+    0x8004e86c sound::play_once(0 1 2 3) false;
+    0x8004e1d0 sound::free_voice() true;
+    0x8004e9ec sound::take_voice() true;
+    0x8004ea18 sound::free(0) false;
+    0x8004ea30 sound::voice_on(0 1 2 3 4) false;
+    0x8004eb38 sound::voice_off(0) false;
+    0x8004eb94 sound::voice_change(0 1 2 3) false;
+    0x800259a4 sound::placed(0 1 2 3 4) true;
+    0x80025ab8 sound::heard(0 1 2 3 4 5 6 7) true;
+    0x80026624 sound::approach(0) true;
+    0x800266e0 sound::rotor_start(0) false;
+    0x800268dc sound::rotor_stop() false;
+    0x80026970 sound::rotor_change(0) false;
+    0x80026b5c sound::rotor_wander() false;
+    0x800271f0 sound::noise(0 1 2) false;
+    0x800260e4 sound::music_start(0) false;
+    0x80026238 sound::music_change(0) false;
+    0x80027500 sound::special_over(0) false;
+    0x8002703c sound::music_fade() false;
+    0x80027568 sound::duck() false;
+    0x800275d8 sound::unduck() false;
+    0x8005001c sound::speaking() true;
+    0x8004e298 sound::run_library() false;
+    0x80024bf4 sound::update() false;
+    0x8002534c sound::queued(0 1) false;
+    0x80026698 sound::forget(0) false;
+    0x8004b290 texture::unpack(0 1) true;
+    0x80039988 texture::decode(0 1 2 3) true;
+    0x80039ca8 texture::codes_taken() false;
+    0x80039d04 texture::picture_ready() false;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -500,10 +597,27 @@ pub fn after_end_mark(m: &Machine, a: u32) -> bool {
     (inside(ring, size) || inside(r(0x8007_e5ac), 0x200) || inside(r(0x8007_e778), 0x200)) && r(key) == 0
 }
 
+/// The last byte of each note that the music engine remembers is copied along but means nothing.
+fn note_padding(m: &Machine, a: u32) -> bool {
+    let r = |p: u32| m.ram_r32(p);
+    let e = r(0x8007_e518);
+    if e >> 24 != 0x80 { return false; }
+    (0..r(e + 8).min(32)).any(|k| {
+        let song = r(e + 12 + k * 4);
+        let d = a.wrapping_sub(r(song + 0x14) & 0x1f_ffff);
+        let at = (d % 0x1dc).wrapping_sub(0x38);
+        d < r(song + 0x10).min(64) * 0x1dc && at < 0x180 && at % 12 == 11
+    })
+}
+pub fn unused(m: &Machine, a: u32) -> bool { after_end_mark(m, a) || note_padding(m, a) }
+
 /// Graphics library functions that are recorded instead of run during a comparison:
 /// VSync, DrawSync, ClearImage, LoadImage, StoreImage, MoveImage, ClearOTagR, DrawOTag and the screen settings.
-/// Also the game's own start of decoding a ground texture, which feeds the video decoder.
-pub const LIBRARY: &[u32] = &[0x80039988, 0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x8005d878, 0x8005d8dc, 0x8005da58, 0x8005db50, 0x8005dcc0, 0x8005dbc4, 0x8005d550];
+pub const LIBRARY: &[u32] = &[0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x8005d878, 0x8005d8dc, 0x8005da58, 0x8005db50, 0x8005dcc0, 0x8005dbc4, 0x8005d550,
+    // Decoder, sound library, random numbers.
+    0x8007267c, 0x800727ac, 0x80072828, 0x80072848, 0x80061498, 0x8006145c, 0x80069b00, 0x80069ef0, 0x8006a6b4, 0x8006aa68, 0x800614e4, 0x8006df5c, 0x80071758,
+    // Waits for the decoder, which only an interrupt can end.
+    0x80039c58, 0x80039cb4];
 /// Stand in for a library call: do what the game waits for, and hash what it would send.
 pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -513,10 +627,17 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     match f {
         0x8005_d780 | 0x8005_d814 | 0x8005_d878 | 0x8005_d8dc => { (m.ram_r32(a), m.ram_r32(a + 4)).hash(&mut h); (b, if matches!(f, 0x8005_d780 | 0x8005_d8dc) { c } else { 0 }).hash(&mut h); }
         0x8005_da58 => (a, b).hash(&mut h),
-        0x8003_9988 => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..10 { m.ram_r32(b + k * 4).hash(&mut h); } }
+        0x8007_27ac | 0x8007_2828 | 0x8006_145c => (a, b).hash(&mut h),
+        0x8006_1498 => (a, b, c, m.r[7]).hash(&mut h),
+        0x8006_aa68 => (a, b, c).hash(&mut h),
+        0x8006_9b00 | 0x8006_a6b4 | 0x8006_9ef0 => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..if f == 0x8006_9ef0 { 1 } else { 3 } { m.ram_r32(m.r[29] + 16 + k * 4).hash(&mut h); } }
+        0x8006_14e4 | 0x8007_1758 | 0x8003_9c58 | 0x8003_9cb4 => {}
         _ => a.hash(&mut h),
     }
     match f {
+        0x8007_1758 => m.r[2] = (m.recorded.as_ref().map_or(0, |r| r.len()) as u32 * 7919 + 12345) & 0x7fff,
+        0x8003_9c58 | 0x8003_9cb4 => m.r[2] = 1,
+        0x8007_2848 | 0x8006_df5c | 0x8006_9b00 => m.r[2] = 0,
         // The screen switch that the vertical blank interrupt would do.
         0x8005_c430 => m.write32(0x8007_e634, 0),
         0x8005_da58 => {

@@ -1,6 +1,7 @@
 //! Headless runner: run.exe <project dir> <frames> [shot every N] [out dir] [input script]
 //! Env: LOAD=state file to start from, SAVE=state file to write at the end, CDLOG=1.
 //! NATIVE=check compares native code with the original; NATIVE=use runs the native code (gameplay states only).
+//! PACE=percent changes how long original instructions take (100 is normal), to see what depends on speed.
 //! POKE="frame:change,..." forces situations. Changes: `addr=value` (hex; `addr.1` or `addr.2` for
 //! bytes or halves, `*addr` to follow a pointer) and `goto=KIND/use[/n]`, which moves the helicopter to the
 //! nth object of that kind with that use number. WHERE=1 lists such objects at the end.
@@ -21,9 +22,10 @@ fn main() {
     m.cd.logging = std::env::var("CDLOG").is_ok();
     m.bios.cards[0] = Some(vec![0; 128 * 1024]);
     if let Ok(p) = std::env::var("LOAD") { m.load(&fs::read(p).unwrap()).unwrap(); }
+    if let Ok(p) = std::env::var("PACE") { m.pace = p.parse().unwrap(); }
     if std::env::var("TRACE").is_ok() { m.trace = Some(Default::default()); }
     match std::env::var("NATIVE").as_deref() {
-        Ok("check") => { psx::compare::ignore_unused(verify::after_end_mark); m.record_library(verify::LIBRARY, verify::imitate); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); }
+        Ok("check") => { psx::compare::ignore_unused(verify::unused); m.record_library(verify::LIBRARY, verify::imitate); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); }
         Ok("use") => { m.install(verify::COMMON); m.install(verify::GAME); }
         _ => {}
     }
@@ -41,6 +43,8 @@ fn main() {
         if every > 0 && m.frame % every == 0 { shot(&m, &out.join(format!("f{:06}.png", m.frame))); }
     }
     if std::env::var("WHERE").is_ok() { for (o, kind, d, p) in objects(&m) { println!("object {o:08x} {kind} use {} flags {d:08x} at {:x} {:x} {:x}", d >> 29, p[0], p[1], p[2]); } }
+    let who = m.ram_r32(0x8007_5b24);
+    if who >> 24 == 0x80 { println!("armour {}", m.ram_r32(who + 0x28) as i16); }
     println!("frame {} in {:.1?}, pc {:08x} ra {:08x}, loud samples {loud}, prims {:?}", m.frame, t.elapsed(), m.pc, m.r[31], m.gpu.counts);
     // Likely call chain: stack words that point just after a call instruction.
     let (mpc, msp, mra) = m.main_state();
