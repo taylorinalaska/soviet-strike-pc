@@ -4,10 +4,11 @@
 //! keeps the keys. F10 or Escape opens the options, Alt+Enter or F11 switches full screen.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use chips::gpu::Record;
-use pc::{options::{Options, Press, Then}, render::{self, Look, Pending, Renderer, Source}, settings::Settings, Pc};
+use pc::{controls::{self, Hands, Once, Place}, options::{Options, Press, Then}, render::{self, Look, Pending, Renderer, Source}, settings::Settings, Pc};
+use strike::pilot::Pointer;
 use std::{collections::{HashSet, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex}, time::{Duration, Instant}};
-use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::{ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
-    keyboard::{KeyCode, PhysicalKey}, window::{Fullscreen, Window, WindowId}};
+use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent}, event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
+    keyboard::{KeyCode, PhysicalKey}, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Sound = Arc<Mutex<VecDeque<[i16; 2]>>>;
@@ -25,8 +26,16 @@ enum Shown { #[default] Black, Fine(usize), Bytes(usize, usize, Vec<u8>) }
 struct Shared {
     events: Pending,
     shown: Shown,
-    /// Buttons down now, extra picture on each side, whether the fine picture is wanted.
-    pad: u16,
+    /// What is held down and was done, the controls in use, and where the player is.
+    hands: Hands,
+    once: Once,
+    modern: bool,
+    place: Place,
+    in_mission: bool,
+    /// Frames for which the console's buttons for ending the mission are still held.
+    ending: u32,
+    /// The list of controls, extra picture on each side, whether the fine picture is wanted.
+    actions: Vec<(String, String)>,
     margin: i32,
     /// New names for the buttons.
     names: Option<Vec<(u16, String)>>,
@@ -111,7 +120,7 @@ fn play(root: PathBuf, limit: Option<u64>, window: bool) -> Result<(), Error> {
     })?;
     let volume = Arc::new(std::sync::atomic::AtomicU32::new(settings.volume));
     let _speakers = start_sound(sound, volume.clone()).map_err(|e| eprintln!("no sound: {e}")).ok();
-    let mut app = App { root, saved: settings.clone(), settings, limit, link: link.clone(), volume, view: None, options: None, keys: HashSet::new(), pads: gilrs::Gilrs::new().ok(), pad_was: HashSet::new(), with_pad: false, front: true, mouse: Default::default(), start: Instant::now(), failed: None, drawn: 0 };
+    let mut app = App { root, saved: settings.clone(), settings, limit, link: link.clone(), volume, view: None, options: None, keys: HashSet::new(), pads: gilrs::Gilrs::new().ok(), pad_was: HashSet::new(), with_pad: false, front: true, mouse: Default::default(), held: false, place: Place::Wait, stale: HashSet::new(), rest: 0.0, wheel: 0.0, start: Instant::now(), failed: None, drawn: 0 };
     events.run_app(&mut app)?;
     lock(&link).closing = true;
     link.1.notify_all();
@@ -144,11 +153,17 @@ fn run_game(root: &Path, link: &Link, note: &EventLoopProxy<Note>, sound: &Sound
             Some(_) => { let (w, h, d) = p.gpu.picture(); Shown::Bytes(w, h, d) }
         };
         s.frames = p.frame;
+        s.place = p.whereabouts();
+        s.in_mission = s.place == Place::Flight;
         let _ = note.send_event(Note::Frame);
         let stopped = s.stopped && !s.closing;
         let mut s = link.1.wait_while(s, |s| s.stopped && !s.closing).unwrap_or_else(|e| e.into_inner());
         if stopped { next = Instant::now(); }
-        p.pad = s.pad;
+        p.modern = s.modern;
+        let once = std::mem::take(&mut s.once);
+        p.use_hands(s.hands, once);
+        if s.ending > 0 { s.ending -= 1; p.pad = 1 | 1 << 3; }
+        p.actions = s.actions.clone();
         p.margin = s.margin;
         if let Some(n) = s.names.take() { p.key_names = n; }
         let lost = std::mem::take(&mut s.events.lost);
@@ -199,6 +214,13 @@ struct App {
     /// Is this window the one in front?
     front: bool,
     mouse: PhysicalPosition<f64>,
+    /// Is the mouse held for flying? Where the player was, and what is held since before that.
+    held: bool,
+    place: Place,
+    stale: HashSet<String>,
+    /// Part of a turn and of a step of the wheel not used yet.
+    rest: f64,
+    wheel: f32,
     start: Instant,
     failed: Option<String>,
     drawn: u64,
@@ -256,21 +278,32 @@ impl App {
     fn steer(&mut self) {
         let open = self.options.as_ref().is_some_and(|o| o.open);
         let behind = !self.front && self.settings.pause_behind && self.limit.is_none();
-        let keys = Settings::buttons(&self.settings.keys, |k| self.keys.contains(k)) | Settings::buttons(&self.settings.pads, |k| self.pad_was.contains(k));
         let mut s = lock(&self.link);
-        s.pad = if open || behind { 0 } else { keys };
+        if s.place != self.place { self.place = s.place; self.stale = self.keys.union(&self.pad_was).cloned().collect(); }
+        self.stale.retain(|k| self.keys.contains(k) || self.pad_was.contains(k));
+        s.hands = if open || behind { Default::default() } else { controls::hands(&self.settings, self.place, &self.keys, &self.pad_was, &self.stale) };
+        s.modern = self.settings.modern;
         s.stopped = open || behind;
-        s.names = Some(self.settings.names(self.with_pad));
+        s.names = Some(controls::names(&self.settings, self.place, self.with_pad));
+        s.actions = controls::list(&self.settings);
         drop(s);
         self.link.1.notify_all();
-        if let Some(v) = &self.view { v.window.set_cursor_visible(open || !self.settings.full_screen); }
+        let flying = self.settings.modern && self.place == Place::Flight && self.front && !open;
+        let Some(v) = &self.view else { return };
+        // The arrow is there wherever it can point at something.
+        v.window.set_cursor_visible(!flying && (open || !self.settings.full_screen || self.settings.modern && self.place != Place::Wait));
+        // A test run leaves the user's mouse alone.
+        if flying != self.held && (self.limit.is_none() || std::env::var_os("HOLD_MOUSE").is_some()) {
+            let done = if flying { v.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| v.window.set_cursor_grab(CursorGrabMode::Confined)) } else { v.window.set_cursor_grab(CursorGrabMode::None) };
+            if done.is_ok() { self.held = flying; }
+        }
     }
     fn act(&mut self, at: &ActiveEventLoop, p: Press) {
         let Some(o) = &mut self.options else { return };
         let old = self.settings.clone();
         let then = o.press(&mut self.settings, p);
         if self.settings != old { self.apply(); }
-        match then { Then::Quit => return at.exit(), Then::Close => self.close_options(), Then::Stay => {} }
+        match then { Then::Quit => return at.exit(), Then::EndMission => { lock(&self.link).ending = 8; self.close_options(); } Then::Close => self.close_options(), Then::Stay => {} }
         self.redraw();
     }
     fn close_options(&mut self) {
@@ -283,8 +316,22 @@ impl App {
     fn save(&mut self) { if self.settings != self.saved && self.limit.is_none() { self.settings.save(&self.root); self.saved = self.settings.clone(); } }
     fn toggle_options(&mut self) {
         let Some(o) = &mut self.options else { return };
-        if o.open { self.close_options(); } else { o.show(); self.steer(); }
+        if o.open { self.close_options(); } else { let m = lock(&self.link).in_mission; o.show(m); self.steer(); }
         self.redraw();
+    }
+    /// Something was pressed, by its name; the wheel's steps come as presses too.
+    fn pressed(&mut self, name: &str, pad: bool) {
+        let mut s = lock(&self.link);
+        if !s.stopped { controls::press(&self.settings, self.place, name, pad, &mut s.once); }
+    }
+    /// A mouse button or the wheel, for a key asked for in the options. True if it was used so.
+    fn bind_mouse(&mut self, name: &str) -> bool {
+        let Some(o) = &mut self.options else { return false };
+        if !o.wants_key() || !self.settings.modern { return false; }
+        o.bind(&mut self.settings, Some(name));
+        self.keys.clear();
+        self.redraw();
+        true
     }
     fn redraw(&self) { if let Some(v) = &self.view { v.window.request_redraw(); } }
     fn key(&mut self, at: &ActiveEventLoop, code: KeyCode, down: bool, repeat: bool) {
@@ -306,7 +353,10 @@ impl App {
             };
             return self.act(at, p);
         }
-        if !repeat && code == KeyCode::Escape { return self.toggle_options(); }
+        // In the game's own menus this key goes back, and only from the top of them to the options.
+        let back = self.settings.modern && !matches!(self.place, Place::Flight | Place::Top);
+        if !repeat && code == KeyCode::Escape && !back { return self.toggle_options(); }
+        if !repeat { self.pressed(&name, false); }
         self.steer();
     }
     fn look_at_pads(&mut self, at: &ActiveEventLoop) {
@@ -325,6 +375,7 @@ impl App {
             }
             return;
         } if new.iter().any(|n| n == "Mode") { return self.toggle_options(); } }
+        for n in &new { self.pressed(n, true); }
         self.steer();
     }
     fn draw(&mut self) {
@@ -370,6 +421,7 @@ impl ApplicationHandler<Note> for App {
             if let Some([small, large]) = lock(&self.link).fonts.take() { self.options = Options::new(&small, &large).map_err(|e| eprintln!("no options menu: {e}")).ok(); }
         }
         self.look_at_pads(at);
+        if lock(&self.link).place != self.place { self.steer(); }
         if self.limit.is_some_and(|n| lock(&self.link).frames >= n) { return at.exit(); }
         // A window out of sight is not redrawn, but its picture must stay up to date.
         if let Some(v) = self.view.as_mut().filter(|v| v.window.is_minimized() == Some(true)) { v.renderer.catch_up(); let e = lock(&self.link).events.take(); return v.renderer.draw(&e); }
@@ -380,6 +432,14 @@ impl ApplicationHandler<Note> for App {
         let stopped = lock(&self.link).stopped;
         if stopped { self.look_at_pads(at); }
         at.set_control_flow(if stopped { winit::event_loop::ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(15)) } else { winit::event_loop::ControlFlow::Wait });
+    }
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
+        let DeviceEvent::MouseMotion { delta: (x, _) } = e else { return };
+        if !self.held { return; }
+        // A thirteenth of a degree for the smallest movement.
+        let turn = x * 57000.0 * self.settings.mouse_speed as f64 / 100.0 + self.rest;
+        self.rest = turn.fract();
+        lock(&self.link).once.swing += turn as i32;
     }
     fn window_event(&mut self, at: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
         match e {
@@ -395,12 +455,40 @@ impl ApplicationHandler<Note> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = position;
                 let (x, y) = self.mouse_place();
-                if let Some(o) = &mut self.options { if o.open && o.point(x, y) { self.redraw(); } }
+                if let Some(o) = &mut self.options { if o.open { if o.point(x, y) { self.redraw(); } return; } }
+                if self.settings.modern && matches!(self.place, Place::Map | Place::Top | Place::Menu | Place::Writing) {
+                    // Only the newest place counts.
+                    let l = &mut lock(&self.link).once.pointers;
+                    if let Some(Pointer::Move(..)) = l.last() { l.pop(); }
+                    l.push(Pointer::Move(x as i32, y as i32));
+                }
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: b @ (MouseButton::Left | MouseButton::Right), .. } => {
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.wheel += match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0 };
+                while self.wheel.abs() >= 1.0 {
+                    let up = self.wheel > 0.0;
+                    self.wheel -= self.wheel.signum();
+                    let name = if up { "WheelUp" } else { "WheelDown" };
+                    if self.bind_mouse(name) { self.wheel = 0.0; return; }
+                    if self.options.as_ref().is_some_and(|o| o.open) { self.act(at, if up { Press::Up } else { Press::Down }); } else { self.pressed(name, false); }
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let name = match button { MouseButton::Left => "MouseLeft", MouseButton::Right => "MouseRight", MouseButton::Middle => "MouseMiddle", MouseButton::Back => "MouseBack", MouseButton::Forward => "MouseForward", _ => return };
+                if state == ElementState::Released { self.keys.remove(name); return self.steer(); }
+                if self.bind_mouse(name) { return; }
                 let (x, y) = self.mouse_place();
+                if self.options.as_ref().is_none_or(|o| !o.open) {
+                    if !self.settings.modern { return; }
+                    self.with_pad = false;
+                    self.keys.insert(name.into());
+                    if button == MouseButton::Left && matches!(self.place, Place::Map | Place::Top | Place::Menu | Place::Writing) { lock(&self.link).once.pointers.push(Pointer::Click(x as i32, y as i32)); }
+                    self.pressed(name, false);
+                    return self.steer();
+                }
+                let b = button;
                 let Some(o) = &mut self.options else { return };
-                if !o.open || o.waiting.is_some() { return; }
+                if o.waiting.is_some() || !matches!(b, MouseButton::Left | MouseButton::Right) { return; }
                 if b == MouseButton::Right { self.act(at, Press::No); } else if o.point(x, y) { self.act(at, Press::Yes); }
             }
             _ => {}

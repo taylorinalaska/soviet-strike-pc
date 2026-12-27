@@ -5,7 +5,7 @@
 //! Entries are 0x60 bytes: +0 shape and +1 colour of the mark, +2 title, +4 title in the list, +6 text at the right,
 //! +8 when it is open, +12 group of objects, +16 what moves it to the next stage, +20 stages, +24 the stages.
 //! Stages are 0x24 bytes: +0 text, +2 film, +4 picture, +6 lines of facts, +8 the facts (left and right text).
-use crate::{wording, action, archive, bindings, draw::{self, DISPLAYS, FLIP}, game, host::Host, level, math, pad, panel, player::SOUND, speech, strings};
+use crate::{wording, action, archive, bindings, draw::{self, DISPLAYS, FLIP}, game, host::Host, level, math, pad, panel, pilot::Pointer, player::SOUND, speech, strings};
 
 const PAUSED: u32 = 0x8007_df94;
 pub const TABS: u32 = 0x8009_2fc8;
@@ -338,6 +338,12 @@ pub fn stop_recording(w: &mut impl Host) { if w.r32(RECORDING) != 0 { w.call(0x8
 pub fn buttons(w: &mut impl Host) {
     let t = w.i8(TAB);
     let k = w.i8(tab(t) + 8);
+    while let Some(p) = w.pointer() {
+        if w.r32(RECORDING) != 0 { continue; }
+        if w.r32(CALL) == 1 { set_call(w, 3); continue; }
+        point(w, p);
+        if w.r32(PAUSED) == 0 { return; }
+    }
     let out = w.push(8);
     loop {
         let (p, now) = (w.r32(PAD), w.r32(CLOCK));
@@ -367,6 +373,52 @@ pub fn buttons(w: &mut impl Host) {
     }
     w.pop(8);
 }
+/// The mouse on this screen: the names at the top choose a list, its lines an entry, the bottom line what is shown.
+fn point(w: &mut impl Host, what: Pointer) {
+    let t = w.i8(TAB);
+    let k = w.i8(tab(t) + 8);
+    let mode = w.r8(MODE);
+    let (x, y) = match what { Pointer::Move(x, y) | Pointer::Click(x, y) => (x, y), _ => (0, 0) };
+    // The entry of the list at the mouse.
+    let mut entry = None;
+    if mode == 2 {
+        let mut line = 0x3e;
+        for i in 0..w.u8(tab(t) + 1) as i32 {
+            let e = w.r32(tab(t) + 4).wrapping_add((i * 0x60) as u32);
+            let v = w.i16(e + 6);
+            let s = text(w, v);
+            let empty = s == 0 || strings::length(w, s) == 0;
+            end_text(w);
+            if empty { continue; }
+            if (line..line + 11).contains(&y) && (0x18..0x128).contains(&x) { entry = Some(i); }
+            line += 11;
+        }
+    }
+    match what {
+        Pointer::Wheel(n) => { click(w, 0x35); choose(w, LEAVE, k + n.signum()); }
+        Pointer::Back => { click(w, 0x36); if mode == 0 { leave(w); } else { w.w8(MODE, 0); } }
+        Pointer::Move(..) => if let Some(i) = entry { if i != k { click(w, 0x35); choose(w, LEAVE, i); } },
+        Pointer::Click(..) => {
+            if (8..44).contains(&y) {
+                let to = (0..4).min_by_key(|k| (w.i32(CENTRES + k * 4) - x).abs()).unwrap() as i32;
+                if to != t { click(w, 0x34); choose(w, to, LEAVE); }
+            } else if y >= 0xcc {
+                let names: [u32; 4] = std::array::from_fn(|k| { let n = w.r32(0x8007_5038 + k as u32 * 4); strings::by_number(w, n) });
+                match wording::pause_key_at(w, names, x) {
+                    Some(1) => show_briefing(w, mode),
+                    Some(3) => if mode == 1 { click(w, 0x36); next_page(w); },
+                    Some(k) => { click(w, 0x36); w.w8(MODE, k as u8); }
+                    None => {}
+                }
+            } else {
+                if let Some(i) = entry { choose(w, LEAVE, i); }
+                if mode == 1 && w.r32(FILM_SEEN) != 0 { click(w, 0x36); next_page(w); } else { show_briefing(w, mode); }
+            }
+        }
+    }
+}
+/// Open the briefing, or play its film if it is open.
+fn show_briefing(w: &mut impl Host, mode: u8) { if mode == 1 { play_film(w); } else { click(w, 0x36); w.w8(MODE, 1); } }
 /// Is an entry open to the player? (0x80021b88)
 pub fn is_open(w: &mut impl Host, entry: u32, k: i32) -> i32 {
     let said = match w.r32(entry + 8) {

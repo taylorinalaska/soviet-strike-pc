@@ -220,7 +220,7 @@ pub fn follow(w: &mut impl Host) {
     let (style, last) = (w.r32(STYLE), w.r32(LAST_STYLE));
     match style {
         // Turns with the helicopter.
-        0 => { level(w); w.w32(WANT_ANGLES, heading & TURN); ahead(w); (share, least) = (20, 0x4_0000); w.set(WANT_BACK, NORMAL); }
+        0 => { level(w); w.w32(WANT_ANGLES, heading & TURN); ahead(w); (share, least) = if w.pilot().is_some() { (9, 0x4_0000) } else { (20, 0x4_0000) }; w.set(WANT_BACK, NORMAL); }
         // Wanders to random angles.
         2 => {
             if last != 2 {

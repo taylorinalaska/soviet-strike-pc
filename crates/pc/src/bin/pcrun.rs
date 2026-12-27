@@ -2,7 +2,7 @@
 //! The scripts are those of the reference machine's run.exe. SAVES= is the folder of saved games (else <out dir>/saves).
 //! POKE="frame:addr[.size]=value,..." (hex; `*addr` follows a pointer) forces situations; goto=KIND/use/n moves the helicopter to an object;
 //! `win` marks every mission as done, `lose=k` fails the campaign for reason k (from 1), `home` goes to the base.
-use pc::Pc;
+use pc::{controls, settings::Settings, Pc};
 use std::{fs, path::{Path, PathBuf}};
 use strike::host::Host;
 fn main() { pc::on_big_stack(play) }
@@ -20,6 +20,14 @@ fn play() {
     let mut pc = Pc::new(pc::open_disc(&root).unwrap(), saves).unwrap();
     // WORDS=keys or WORDS=pad shows the PC's texts.
     if let Ok(v) = std::env::var("WORDS") { pc.key_names = pc::settings::Settings::default().names(v == "pad"); }
+    // HANDS="<frame>:<what>,..." plays with mouse and keyboard: +KeyW holds a key, -KeyW lets go, WheelDown (or another name) presses once,
+    // swing=<angle in hex> turns the mouse, move=x/y and click=x/y point in a menu, end is the options' End Mission.
+    let script = std::env::var("HANDS").ok().map(|s| pairs(&s));
+    let settings = Settings::default();
+    let (mut held, mut stale, mut place) = (std::collections::HashSet::new(), std::collections::HashSet::new(), controls::Place::Wait);
+    pc.modern = script.is_some();
+    pc.actions = controls::list(&settings);
+    let mut ending = 0;
     let t = std::time::Instant::now();
     let dir = out.clone();
     let heard = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
@@ -51,6 +59,25 @@ fn play() {
         if every > 0 && p.frame % every == 0 { shot(p, &dir.join(format!("f{:06}.png", p.frame))); }
         p.pad = keys.iter().rev().find(|k| k.0 <= p.frame).map_or(0, |k| k.1);
         let now = p.frame;
+        if let Some(script) = &script {
+            let at = p.whereabouts();
+            if at != place { println!("frame {now}: {at:?}"); place = at; stale = held.clone(); }
+            let mut once = controls::Once::default();
+            for (_, s) in script.iter().filter(|s| s.0 == now) {
+                let point = |s: &str| { let (x, y) = s.split_once('/').unwrap(); (x.parse().unwrap(), y.parse().unwrap()) };
+                if let Some(k) = s.strip_prefix('+') { held.insert(k.to_string()); controls::press(&settings, place, k, false, &mut once); }
+                else if let Some(k) = s.strip_prefix('-') { held.remove(k); }
+                else if let Some(v) = s.strip_prefix("swing=") { once.swing += i64::from_str_radix(v, 16).unwrap() as i32; }
+                else if let Some(v) = s.strip_prefix("move=") { let (x, y) = point(v); once.pointers.push(strike::pilot::Pointer::Move(x, y)); }
+                else if let Some(v) = s.strip_prefix("click=") { let (x, y) = point(v); once.pointers.push(strike::pilot::Pointer::Click(x, y)); }
+                else if s == "end" { ending = 8; }
+                else { controls::press(&settings, place, s, false, &mut once); }
+            }
+            stale.retain(|k| held.contains(k));
+            p.key_names = controls::names(&settings, place, false);
+            p.use_hands(controls::hands(&settings, place, &held, &Default::default(), &stale), once);
+            if ending > 0 { ending -= 1; p.pad = 9; }
+        }
         for (_, c) in pokes.iter().filter(|c| c.0 == now) { poke(p, c); }
         p.frame < frames
     });

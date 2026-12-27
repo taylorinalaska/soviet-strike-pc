@@ -67,6 +67,16 @@ pub trait Host {
     fn key_name(&mut self, _button: u16) -> Option<String> { None }
     /// Keep a text (up to 127 letters) in memory outside the original's, by number below 512, and give its address.
     fn keep_text(&mut self, _k: u32, _text: &str) -> u32 { unreachable!("only hosts with key names keep texts") }
+    /// What the player does with mouse and keyboard in flight. None: the original's controls.
+    fn pilot(&mut self) -> Option<&mut crate::pilot::Pilot> { None }
+    /// Are the controls those of `pilot`? (Asking for the pilot also tells the host that a flight is going on.)
+    fn modern(&mut self) -> bool { false }
+    /// The next thing done with the mouse in a menu.
+    fn pointer(&mut self) -> Option<crate::pilot::Pointer> { None }
+    /// A letter typed, or 8 for the backspace key.
+    fn typed(&mut self) -> Option<u8> { None }
+    /// For the list of controls: name and key of control `k`.
+    fn action(&mut self, _k: usize) -> Option<(String, String)> { None }
     /// The next random number, 0 to 32767.
     fn random(&mut self) -> u32;
     /// Read a file of saved games; write one, and whether that worked.

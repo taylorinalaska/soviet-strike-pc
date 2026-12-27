@@ -1,5 +1,5 @@
 //! Flying the helicopter: controls, movement, winch, landing, crashing, weapons and drawing.
-use crate::{effect, host::{Host, V3}, land, list, matrix, model, motion, nearest, object::{self, method, ANGLE, CARRIER, DATA, FLAGS, ID, KIND, MODEL, PART, POS, TIME}, pad, player::{self, CLOCK, ME, SAY, SOUND, STATE, STATUS}, spawn, sweep, vehicle};
+use crate::{pilot, effect, host::{Host, V3}, land, list, matrix, model, motion, nearest, object::{self, method, ANGLE, CARRIER, DATA, FLAGS, ID, KIND, MODEL, PART, POS, TIME}, pad, player::{self, CLOCK, ME, SAY, SOUND, STATE, STATUS}, spawn, sweep, vehicle};
 
 const MISSION: u32 = 0x8007_e6ec;
 const HOVER: u32 = 0x8008_3708;
@@ -102,6 +102,7 @@ pub fn read_controls(w: &mut impl Host) {
     let mut any = |l: &[u32]| l.iter().any(|a| w.r8(*a) != 0);
     let moving = free && any(&[0x8007_e6f4, 0x8007_e6fc, 0x8007_e764, 0x8007_e768, 0x8007_e720, 0x8007_e70c]);
     let firing = free && any(&[0x8007_e678, 0x8007_e784, 0x8007_e630, 0x8007_e680]);
+    let (moving, firing) = match pilot::read(w) { Some((m, f)) => (free && m, free && f), None => (moving, firing) };
     w.bits(STATUS, 0x2000, if moving { 0x2000 } else { 0 });
     w.bits(MORE, 2, if firing { 2 } else { 0 });
 }
@@ -117,18 +118,25 @@ pub fn steer(w: &mut impl Host, o: u32) -> u32 {
             if p != q { let v = w.i32(power); push[k] = if (p == 0) == (sign == 1) { v } else { v.wrapping_neg() }; }
         }
     }
-    advance(w, push);
+    let mut spin = None;
+    if let Some(p) = w.pilot().copied() {
+        if !still { for (k, (on, power)) in [(p.side, 0x8007_54a8), (p.ahead, 0x8007_54b8), (p.turn, 0x8007_54c8)].into_iter().enumerate() { push[k] = on * w.i32(power); } }
+        let steady = status(w) & 0x4000 == 0 && pilot::steady(w);
+        spin = pilot::swing(w, steady);
+    }
+    advance(w, push, spin);
     if state(w) & 0xc0 != 0 { let l = last_part(w, o); if what(w, l) == PERSON { w.call(0x8003_0d58, &[l + POS]); } }
     player::engine_sound(w);
     0
 }
 /// (0x8002ccb4)
-pub fn move_by(w: &mut impl Host, push: u32) { let p = w.vec(push); advance(w, p) }
-fn advance(w: &mut impl Host, push: V3) {
+pub fn move_by(w: &mut impl Host, push: u32) { let p = w.vec(push); advance(w, p, None) }
+/// `spin`: how fast to turn, instead of by the push.
+fn advance(w: &mut impl Host, push: V3, spin: Option<i32>) {
     let dt = w.i32(CLOCK).wrapping_sub(w.i32(ME + TIME));
     if w.r32(MORE) & 4 != 0 { return; }
     if state(w) & 0x8000 != 0 { w.call(0x8002_d440, &[dt as u32]); } else {
-        for k in 0..3 { change_speed(w, k, push[k as usize], dt); }
+        for k in 0..3 { match spin { Some(v) if k == 2 => w.set(SPEED + 8, v), _ => change_speed(w, k, push[k as usize], dt) } }
         glide(w, dt);
     }
     let (x, z) = (w.i32(ME + POS), w.i32(ME + POS + 8));
@@ -571,10 +579,11 @@ pub fn fire(w: &mut impl Host) {
 fn shoot(w: &mut impl Host) -> bool {
     let pull = |w: &mut _, k: u32| { let (g, t) = (Host::r32(w, GUNS), Host::r32(w, CLOCK)); vehicle::fire(w, g, k, t) };
     let gun = |w: &mut _, k: u32| { let g = Host::r32(w, GUNS); Host::call(w, 0x8004_c114, &[g, k]) };
+    let on = pilot::triggers(w);
     let mut empty = false;
-    if w.r8(0x8007_e678) != 0 { empty = pull(w, 2) < 0; }
-    if w.r8(0x8007_e784) != 0 { empty |= pull(w, 3) < 0; }
-    if w.r8(0x8007_e630) != 0 {
+    if on[2] { empty = pull(w, 2) < 0; }
+    if on[3] { empty |= pull(w, 3) < 0; }
+    if on[4] {
         if status(w) & 0x20 != 0 {
             // An extra tank is on the winch gun's mount: drop it, keeping what does not fit.
             let g = gun(w, 4);
@@ -588,7 +597,7 @@ fn shoot(w: &mut impl Host) -> bool {
         empty |= pull(w, 4) < 0;
     }
     if empty { say(w, 0x24); }
-    if w.r8(0x8007_e680) == 0 { return false; }
+    if !on[1] { return false; }
     let g = gun(w, 1);
     let e = w.r32(0x8007_e6bc) + w.u8(g + 4) * 0x2c;
     let mode = w.r8(e + 7);

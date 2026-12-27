@@ -80,6 +80,17 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
   flight frames that a newer one replaces. Same fight: 540 MB and steady; three games at once: at most 700 MB, no crash.
 - Sound keeps a store of 2600 samples and plays up to 0.5 % faster or slower to hold it; before, any late frame was heard. shots/window.txt counts silences.
 - Warnings and crashes go to `soviet-strike.log` beside `rom/`, and a crash shows a box. Before, the window's thread died without a word.
+- Controls (2026-12-27): `controls = modern` (the default) or `classic` in settings.txt, F10 > Controls. Classic is the console's scheme by keys and has
+  none of what follows. Modern: `crates/pc/src/controls.rs` turns keys, mouse and pad into `Hands` (held) and `Once` (done once) for each `Place`;
+  `strike/src/pilot.rs` flies and shoots with them, `strike/src/mouse.rs` works the menus. The game asks through `Host::pilot`, `modern`, `pointer`,
+  `typed`; their defaults leave the original as it was, so comparisons stay valid.
+  - One active weapon: wheel, 1-4 or Q choose it, the left button fires it, the right one always fires the chaingun. A green frame marks it, its name shows
+    for a moment. Mounts that carry the same weapon (All Hydras, All Hellfires) count as one. An empty weapon passes to the next one.
+  - The mouse turns the helicopter. Near a landing pad it does so only while a flying key is held, so a nudge does not spoil a landing.
+  - Menus, map, saves and password take the mouse; names and passwords can be typed.
+  - Test without a window: env `HANDS` of pcrun (see its top). With one: `click=`, `rclick=`, `wheel=`, `turn=` in tools/window.ps1, and
+    `HOLD_MOUSE=1` to catch the mouse in a `--frames` run. `tools/photos.py` puts photographs on one sheet.
+  - Seen working: all of the above, landing with a trembling mouse, saving and loading by mouse. Not tried by hand: how it feels, and a gamepad.
 - Not tried: a gamepad, a second screen (moving the window to a screen of another card keeps the first card), computers with other graphics
   cards, sound by ear. The texts about creating a save file were not seen on screen, only tested as words.
 

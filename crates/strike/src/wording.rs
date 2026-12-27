@@ -47,15 +47,26 @@ pub fn shown(w: &mut impl Host, k: u32, s: u32) -> u32 {
     let names: Vec<(u16, String)> = MARKS.iter().map(|m| (m.1, w.key_name(m.1).unwrap_or_default())).collect();
     match reword(k, &text, |b| names.iter().find(|n| n.0 == b).unwrap().1.clone()) { Some(t) => w.keep_text(k, &t), None => s }
 }
+const GAP: i32 = 12;
+/// The keys' names, how wide each and its text are, and where the line begins.
+fn pause_places(w: &mut impl Host, items: [(u16, u32); 4]) -> (Vec<u32>, Vec<(i32, i32)>, i32) {
+    let keys: Vec<u32> = items.iter().enumerate().map(|(k, i)| { let n = w.key_name(i.0).unwrap_or_default(); w.keep_text(500 + k as u32, &n) }).collect();
+    let sizes: Vec<(i32, i32)> = keys.iter().zip(&items).map(|(k, i)| (width(w, *k), width(w, i.1))).collect();
+    let x = 160 - (sizes.iter().map(|s| s.0 + s.1 + 8).sum::<i32>() + 3 * GAP) / 2;
+    (keys, sizes, x)
+}
+/// Which part of that line is at `x`; `texts` are those beside the keys.
+pub fn pause_key_at(w: &mut impl Host, texts: [u32; 4], x: i32) -> Option<usize> {
+    let buttons = [CROSS, SQUARE, TRIANGLE, CIRCLE];
+    let (_, sizes, mut left) = pause_places(w, std::array::from_fn(|k| (buttons[k], texts[k])));
+    sizes.iter().position(|(a, b)| { let wide = a + b + 8 + GAP; let on = (left - GAP / 2..left - GAP / 2 + wide).contains(&x); left += wide; on })
+}
 /// The bottom line of the pause screen: each key in a box before its text. `held` for a key pressed or asked for, None for one of no
 /// use now. False if there are no names.
 pub fn pause_keys(w: &mut impl Host, items: [(u16, u32, bool, Option<bool>); 4]) -> bool {
-    const GAP: i32 = 12;
     const Y: i32 = 0xd2;
     if w.key_name(CROSS).is_none() { return false; }
-    let keys: Vec<u32> = items.iter().enumerate().map(|(k, i)| { let n = w.key_name(i.0).unwrap_or_default(); w.keep_text(500 + k as u32, &n) }).collect();
-    let sizes: Vec<(i32, i32)> = keys.iter().zip(&items).map(|(k, i)| (width(w, *k), width(w, i.1))).collect();
-    let mut x = 160 - (sizes.iter().map(|s| s.0 + s.1 + 8).sum::<i32>() + 3 * GAP) / 2;
+    let (keys, sizes, mut x) = pause_places(w, items.map(|i| (i.0, i.1)));
     for ((key, (wide, label)), (_, text, on, held)) in keys.into_iter().zip(sizes).zip(items) {
         let r = w.push(8);
         for (o, v) in [(0, x - 2), (2, Y), (4, wide + 3), (6, 12)] { w.w16(r + o, v as u16); }

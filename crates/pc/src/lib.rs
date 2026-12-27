@@ -2,6 +2,7 @@
 //!
 //! Time passes only when the game waits (`wait_frame`, or a look at the frame counter); its own work takes none. A frame is
 //! 566,239 ticks of the console's clock, a sample 768. At the end of each frame `each` shows the picture and reads the controls.
+pub mod controls;
 pub mod options;
 pub mod render;
 pub mod settings;
@@ -62,6 +63,15 @@ pub struct Pc {
     sides: Vec<i8>,
     /// The player's names for the console's buttons, by bit. Empty: keep the original's texts.
     pub key_names: Vec<(u16, String)>,
+    /// Controls by mouse and keyboard, if `modern`; what was done with the mouse in a menu, letters typed, and the list of controls.
+    pub modern: bool,
+    pub pilot: pilot::Pilot,
+    pub pointers: VecDeque<pilot::Pointer>,
+    pub letters: VecDeque<u8>,
+    pub actions: Vec<(String, String)>,
+    /// Frames in which the game last asked for the pilot and for the mouse.
+    flown: Option<u64>,
+    asked: Option<u64>,
     /// Texts in other words, 128 bytes each.
     texts: Vec<u8>,
     /// Work at the end of each frame; false closes the game.
@@ -85,7 +95,7 @@ impl Pc {
     pub fn new(disc: Disc, saves: PathBuf) -> Result<Pc, String> {
         let mut pc = Pc { ram: vec![0; 0x20_0000], scratch: vec![0; 1024], sp: 0, gte: Gte::default(), gpu: Gpu::new(), spu: Spu::new(), disc, tables: None, clock: 0,
             next_sample: TICKS_PER_SAMPLE, next_frame: 240 * 2153, frame: 0, audio: vec![], clip: VecDeque::new(), decoded: VecDeque::new(), pad: 0, pads_at: None, pads_on: false,
-            on_frame: 0, on_sound: 0, seed: 0, saves, margin: 0, exact: vec![], side: 0, sides: vec![0; 0x8_0000], key_names: vec![], texts: vec![0; 512 * 128], each: None };
+            on_frame: 0, on_sound: 0, seed: 0, saves, margin: 0, exact: vec![], side: 0, sides: vec![0; 0x8_0000], key_names: vec![], modern: false, pilot: Default::default(), pointers: VecDeque::new(), letters: VecDeque::new(), actions: vec![], flown: None, asked: None, texts: vec![0; 512 * 128], each: None };
         let (at, size) = pc.find_file(PROGRAM).ok_or(format!("{PROGRAM} is not on the disc"))?;
         let exe = pc.bytes((at - LEAD_IN) as u64, size);
         let word = |o: usize| u32::from_le_bytes(exe[o..o + 4].try_into().unwrap());
@@ -105,6 +115,31 @@ impl Pc {
         self.each = Some(Box::new(each));
         let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| program::run(self)));
         if let Err(e) = end { if !e.is::<Closed>() { std::panic::resume_unwind(e); } }
+    }
+    /// Where the player is now, for the meaning of the keys.
+    pub fn whereabouts(&mut self) -> controls::Place {
+        use controls::Place::*;
+        let recent = |t: Option<u64>| t.is_some_and(|t| self.frame - t < 12);
+        let (flown, asked) = (recent(self.flown), recent(self.asked));
+        if self.r32(OVERLAY) == 5 {
+            if self.r32(0x8007_df94) == 0 { return if flown { Flight } else { Wait }; }
+            // On the map: a film, a recording, or the map itself.
+            if !asked { Wait } else if self.r32(0x8007_dfbc) != 0 { Call } else { Map }
+        } else if !asked || self.r32(menu::PLAYING) != 0 { Wait } else {
+            match self.i32(menu::STATE) { menu::PICK_MENU => Top, menu::PICK_CHOICE => Menu, menu::ON_PAGE => if mouse::writing(self) { Writing } else { Menu }, _ => Wait }
+        }
+    }
+    /// Take over what the player does.
+    pub fn use_hands(&mut self, h: controls::Hands, once: controls::Once) {
+        self.pad = h.pad;
+        let p = &mut self.pilot;
+        (p.ahead, p.side, p.turn, p.fire, p.guns) = (h.ahead, h.side, h.turn, h.fire, h.guns);
+        p.swing = (p.swing + once.swing).clamp(-pilot::FURTHEST, pilot::FURTHEST);
+        p.step += once.step;
+        if once.choose != 0 { p.choose = once.choose; }
+        p.last |= once.last;
+        if !matches!(self.whereabouts(), controls::Place::Flight | controls::Place::Wait) { self.pointers.extend(once.pointers); } else { self.pointers.clear(); }
+        self.letters.extend(once.letters);
     }
     /// A whole file of the disc.
     pub fn file(&mut self, path: &str) -> Option<Vec<u8>> { self.find_file(path).map(|(at, n)| self.bytes((at - LEAD_IN) as u64, n)) }
@@ -252,6 +287,11 @@ impl Host for Pc {
     fn side(&mut self, side: i8) { self.side = side; }
     fn placed(&mut self, at: u32) { self.sides[(at as usize & 0x1f_ffff) / 4] = self.side; }
     fn key_name(&mut self, button: u16) -> Option<String> { self.key_names.iter().find(|n| n.0 == button).map(|n| n.1.clone()) }
+    fn pilot(&mut self) -> Option<&mut pilot::Pilot> { self.flown = Some(self.frame); self.modern.then_some(&mut self.pilot) }
+    fn modern(&mut self) -> bool { self.modern }
+    fn pointer(&mut self) -> Option<pilot::Pointer> { self.asked = Some(self.frame); self.pointers.pop_front() }
+    fn typed(&mut self) -> Option<u8> { self.letters.pop_front() }
+    fn action(&mut self, k: usize) -> Option<(String, String)> { self.actions.get(k).cloned() }
     fn keep_text(&mut self, k: u32, text: &str) -> u32 {
         let at = k as usize * 128;
         let mut t: Vec<u8> = text.chars().take(127).map(|c| c as u32 as u8).collect();

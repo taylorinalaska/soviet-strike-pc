@@ -1,7 +1,7 @@
 //! The front end: three menus along the top, the page each choice opens, and text that types itself out.
 //!
 //! These functions belong to the front end's own program, which shares its addresses with the mission program.
-use crate::{draw::*, host::Host, list, pad, panel, strings};
+use crate::{mouse, draw::*, host::Host, list, pad, panel, strings};
 
 /// What is happening: 2 picking a menu, 4 picking a choice, 5 to 8 leaving, 10 on a page.
 pub const STATE: u32 = 0x800a_5150;
@@ -479,6 +479,8 @@ pub fn choice_event(w: &mut impl Host, event: u32) {
 pub fn next_event(w: &mut impl Host, out: u32) -> bool {
     let now = w.r32(CLOCK);
     w.w32(0x8007_e694, now);
+    while let Some(c) = w.typed() { let k = mouse::letter(w, c); if k != 0 { w.w32(out, k); return true; } }
+    while let Some(p) = w.pointer() { let k = mouse::event(w, p); if k != 0 { w.w32(out, k); return true; } }
     let p = w.r32(0x8007_e5cc);
     pad::poll(w, p, now);
     let (now, p) = (w.r32(0x8007_e694), w.r32(0x8007_e5cc));
@@ -499,7 +501,11 @@ pub fn events(w: &mut impl Host) {
                 let f = w.r32(p + 8);
                 if f != 0 && w.call(f, &[e]) != 0 { continue; }
                 let k = w.u8(e);
-                if k == START && editing(w, p) == 1 { continue; }
+                if k == START && editing(w, p) == 1 {
+                    // Except where the choice made so far can be flown with.
+                    if !w.modern() || !matches!(w.r32(p), 4 | 6) { continue; }
+                    w.w32(p + 20, 0);
+                }
                 match k {
                     START | START_TOO => { let f = w.r32(p + 16); if f != 0 { w.call(f, &[]); } begin_mission(w); }
                     BACK => set_state(w, PICK_MENU as u32),

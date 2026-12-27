@@ -1,5 +1,5 @@
 //! The displays over the game picture: weapons, fuel, armour, load, attempts, compass and messages.
-use crate::{draw::*, host::Host, object::{self, ANGLE}};
+use crate::{pilot, draw::*, host::Host, object::{self, ANGLE}};
 
 const CALLER: u32 = 0x8007_e0c4;
 const HIDE_AT: u32 = 0x8007_e0c0;
@@ -82,6 +82,7 @@ pub fn draw(w: &mut impl Host) {
     let paused = w.r32(0x8007_df94) != 0;
     if w.r32(MODE) == 1 { gauges(w, r, !paused); }
     if w.r32(MODE) != 0 && !paused { compass(w); }
+    if !paused { pilot::draw(w); }
     if talking && !paused {
         w.side(if base { -1 } else { 1 });
         const TEXT: u32 = 0x8008_3de8;
@@ -109,6 +110,8 @@ fn gauges(w: &mut impl Host, r: u32, apart: bool) {
     while k < w.i16(0x8007_5b2c) {
         let e = w.r32(0x8007_5b28) + k as u32 * 8;
         let (weapon, x, y) = (w.r32(e), w.i16(e + 4), w.i16(e + 6));
+        let store = pilot::store(w, weapon);
+        if let Some((false, _)) = store { k += 1; continue; }
         let kind = w.u8(weapon + 13) * 4;
         let (s, wide) = (w.r32(0x8008_3d38 + kind), w.i32(0x8008_3d08 + kind));
         text_shadowed(w, s, x, y, wide, BRIGHT);
@@ -117,12 +120,13 @@ fn gauges(w: &mut impl Host, r: u32, apart: bool) {
         let mut left = w.r16(weapon + 8);
         if w.r8(other + 13) == w.r8(weapon + 13) { left = left.wrapping_add(w.r16(other + 8)); }
         let cache = 0x8008_3ca4 + k as u32 * 0x14;
-        let v = left as i16 as i32;
+        let v = store.map_or(left as i16 as i32, |s| s.1);
         if w.i32(cache) != v { w.set(cache, v); number(w, v as u32, cache + 4, 10); }
         let wide = width(w, cache + 4) as i16;
         for (o, v) in [(0, 0x16 - (wide >> 1)), (2, y as i16 + 14), (4, wide), (6, 11)] { w.w16(r + o, v as u16); }
         blend_rect(w, 0, r);
         text_shadowed(w, cache + 4, x, y + 12, -1, 0);
+        pilot::mark_chosen(w, weapon, x, y);
         k += 1;
     }
     text_colour(w, BRIGHT);

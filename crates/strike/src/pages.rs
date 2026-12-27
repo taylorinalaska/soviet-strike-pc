@@ -1,5 +1,5 @@
 //! The front end's pages: passwords, weapons, controls, volume, and the story files.
-use crate::{wording, draw::*, host::Host, list, math, menu::{self, *}, panel, strings};
+use crate::{pilot, wording, draw::*, host::Host, list, math, menu::{self, *}, panel, strings};
 
 fn copy(w: &mut impl Host, to: u32, from: u32, n: u32) { for k in 0..n { let v = w.r8(from + k); w.w8(to + k, v); } }
 fn editing(w: &mut impl Host, p: u32) -> bool { w.r32(p + 20) == 1 }
@@ -48,6 +48,13 @@ pub fn try_password(w: &mut impl Host, word: u32, from: u32, to: u32) -> bool {
 }
 /// The hidden password of a mission. (0x8009bf04)
 pub fn mission_password(w: &mut impl Host, to: u32, game: u32) { let k = w.u8(game + 1); if k < 5 { copy_text(w, to, PASSWORDS + k * 52); } }
+/// Put this letter at the mark; it is written when the mark moves. The last of them, the full stop, also wipes the letter before.
+pub fn type_letter(w: &mut impl Host, n: u32) {
+    w.w32(LETTER, n);
+    let at = w.r32(PLACE);
+    if at == 9 { let s = labels(w, LETTERS, n); let c = w.r8(s); w.w8(PASSWORD + 9, c); }
+    if n == 26 && at > 0 { w.w8(PASSWORD + at - 1, b'.'); }
+}
 /// (0x8009bf54)
 pub fn letter_number(w: &mut impl Host, c: u32) -> u32 {
     let c = c as u8;
@@ -281,6 +288,7 @@ pub fn draw_controls(w: &mut impl Host) {
         }
         p += 4;
     }
+    if w.modern() { strings::font(w, FONT); return pilot::controls_page(w); }
     strings::font(w, LARGE_FONT);
     text_colour(w, CHOSEN);
     let layout = w.r32(LAYOUT);
@@ -299,6 +307,8 @@ pub fn draw_controls(w: &mut impl Host) {
 }
 /// (0x8009d5e8)
 pub fn controls_event(w: &mut impl Host, event: u32) -> bool {
+    // There are no layouts to choose from; the keys are chosen in the PC's own menu.
+    if w.modern() { return w.u8(event) == YES; }
     let p = page(w);
     let on = editing(w, p);
     match w.u8(event) {
@@ -366,6 +376,8 @@ pub fn draw_volume(w: &mut impl Host) {
     }
 }
 fn use_volume(w: &mut impl Host, which: u32) { let v = volume(w, which); w.call(SOUND, &[2 + which, 0x19, v as u32, 0]); }
+/// Set the volume of the music or the sounds to a level, 0 to 10.
+pub fn set_level(w: &mut impl Host, which: u32, level: i32) { w.set(LEVELS + which * 4, level.clamp(0, 10)); use_volume(w, which); blip(w, 9); }
 /// (0x8009dbcc)
 pub fn volume_event(w: &mut impl Host, event: u32) -> bool {
     let p = page(w);

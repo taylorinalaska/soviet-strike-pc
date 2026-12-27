@@ -266,6 +266,21 @@ fn look_for(w: &mut impl Host, o: u32, t: u32, near: u32, far: u32) -> u32 {
     let v = look(near, reach.wrapping_sub(reach / 4));
     if v != 0 { v } else { look(far, reach) }
 }
+/// Id of what the next shot of the player's gun would go for, or 0; found as `launch` does.
+pub fn target_of(w: &mut impl Host, gun: u32) -> u32 {
+    let (o, t) = (w.r32(gun), type_of(w, gun));
+    // Neither tanks nor decoys are aimed.
+    if matches!(w.u8(t + 6) & 0x7f, 7 | 8) || mission_flags(w) & 0x400 != 0 { return 0; }
+    let r = w.push(0x20);
+    let (near, far) = (r, r + 0x10);
+    aim_ahead(w, o, o + ANGLE, 0, far, near);
+    let p = w.vec(o + POS);
+    let up = ground::cell_height(w, p[0], p[2]).wrapping_sub(w.i32(far + 4));
+    if up > 0 { aim_ahead(w, o, o + ANGLE, up.wrapping_mul(2), far, near); }
+    let v = look_for(w, o, t, near, far);
+    w.pop(0x20);
+    if v == 0 { 0 } else { w.r32(v + ID) }
+}
 /// Damage of a shot, by who fires it.
 fn damage(w: &mut impl Host, o: u32, t: u32) -> u32 {
     let v = w.r16(t + 0x1c);

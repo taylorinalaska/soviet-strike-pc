@@ -219,6 +219,26 @@ pub fn show_saves(w: &mut impl Host, what: u32) -> u32 {
     before
 }
 fn event(w: &mut impl Host) -> u32 { let e = w.push(8); next_event(w, e); let k = w.u8(e); w.pop(8); k }
+/// Is a name being written now?
+pub fn naming(w: &mut impl Host) -> bool { let p = w.r32(PAGE); p != 0 && w.r32(p + SHOW) & (SAVING | TYPING_NAME) == SAVING | TYPING_NAME }
+/// Put this letter in the name; the full stop also wipes the one before.
+pub fn type_letter(w: &mut impl Host, n: u32) {
+    let p = w.r32(PAGE);
+    w.w32(p + LETTER, n);
+    let at = w.r32(p + PLACE);
+    if n == 26 && at > 0 { w.w8(p + NAME + at - 1, b'.'); }
+}
+/// The mouse at this height: None if no list is shown to choose from, else whether it is on a line of it, which is chosen then.
+pub fn point(w: &mut impl Host, y: i32, named_only: bool) -> Option<bool> {
+    let p = w.r32(PAGE);
+    if p == 0 || w.r32(p + SHOW) & !(LOADING | SAVING) != LIST { return None; }
+    let k = (y - 0x57).div_euclid(13);
+    if !(0..8).contains(&k) { return Some(false); }
+    let s = slot(w, k as u32) + 4;
+    if named_only && text_length(w, s) == 0 { return Some(false); }
+    if w.r32(p + SLOT) != k as u32 { blip(w, 1); set_slot(w, k as u32); }
+    Some(true)
+}
 /// Show a message until it is confirmed. (0x800a0278)
 pub fn tell(w: &mut impl Host, what: u32) {
     loop { show_saves(w, what); if event(w) == YES { break; } }
@@ -230,7 +250,7 @@ pub fn offer_format(w: &mut impl Host) -> bool {
     loop {
         if look(w) == 0 { return false; }
         show_saves(w, FORMATTING | 0x8_0000);
-        match event(w) { CIRCLE => break, BACK => { blip(w, 7); return false; } _ => {} }
+        match event(w) { CIRCLE => break, YES if w.modern() => break, BACK => { blip(w, 7); return false; } _ => {} }
     }
     blip(w, 0);
     let mut started = !card::format(w);
