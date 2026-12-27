@@ -194,3 +194,12 @@ pub fn images_to(w: &mut impl Host, mut p: u32, x: u32, y: u32, px: u32, py: u32
     }
     w.pop(8);
 }
+/// Where a letter is in a text, -1 if it is not there. (0x80051310)
+pub fn find_char(w: &mut impl Host, s: u32, c: u32) -> i32 {
+    let mut k = 0;
+    loop { let v = w.u8(s.wrapping_add(k)); if v == 0 { return -1; } if v == c & 0xff { return k as i32; } k += 1; }
+}
+pub fn length(w: &mut impl Host, s: u32) -> u32 { let mut n = 0; while w.r8(s.wrapping_add(n)) != 0 { n += 1; } n }
+pub fn copy(w: &mut impl Host, to: u32, s: u32) { let mut k = 0; loop { let c = w.r8(s + k); w.w8(to + k, c); if c == 0 { return; } k += 1; } }
+pub fn append(w: &mut impl Host, to: u32, s: u32) { let n = length(w, to); copy(w, to + n, s); }
+pub fn same(w: &mut impl Host, a: u32, b: u32) -> bool { let mut k = 0; loop { let (x, y) = (w.r8(a + k), w.r8(b + k)); if x != y { return false; } if x == 0 { return true; } k += 1; } }

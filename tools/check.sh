@@ -2,7 +2,7 @@
 # Compare native code with the original in several stretches of play, all at once.
 # Prints functions that ever differed, and totals. Usage: bash tools/check.sh
 cd "$(dirname "$0")/.."; out=shots/check; mkdir -p $out; rm -f $out/*.txt
-run() { POKE="$5" LOAD=states/$2 NATIVE=check timeout 900 ./target/release/run.exe . $3 0 $out/$1 "$4" > $out/$1.txt 2>&1 || echo "$1 did not finish"; }
+run() { POKE="$5" LOAD=states/$2 NATIVE=check timeout 1500 ./target/release/run.exe . $3 0 $out/$1 "$4" > $out/$1.txt 2>&1 || echo "$1 did not finish"; }
 run start m1_start.st 5400 "4250:0,5200:10,5400:8010" &
 run fly   m1_fly.st   7200 "6000:8000,6200:8020,6400:8010,6600:2000,6700:8080,6900:1010,7000:4020" &
 run fight m1_fly.st   7200 "6000:4000,6100:2020,6300:8010,6500:4080,6700:0010,6900:c000,7050:0" &
@@ -40,6 +40,13 @@ CARD=$out/b.mcd run load2 title.st 5400 "2850:0,2900:4000,2908:0,2960:40,2968:0,
 CARD=none run load3 title.st 3800 "2850:0,2900:4000,2908:0,2960:40,2968:0,3020:40,3028:0,3080:4000,3088:0,3440:1000,3448:0" &
 run go title.st 7000 "2850:0,2900:8,2910:0,3100:8,3110:0,3500:8,3510:0" &
 run idle title.st 9000 "2850:0" &
+# Pause screen: every tab and page, a briefing film, crew calls. Last life lost, back to the menus.
+run pause m1_fly.st 7700 "6000:0,6060:8,6068:0,6120:20,6128:0,6180:4000,6188:0,6240:8000,6248:0,6300:2000,6308:0,6360:2000,6368:0,6420:1000,6428:0,6480:10,6488:0,6540:40,6548:0,6600:20,6608:0,6660:8000,6668:0,6720:2000,6728:0,6780:1000,6788:0,6840:4000,6848:0,6900:20,6908:0,6960:8000,6968:0,7020:1000,7028:0,7080:4000,7088:0,7140:20,7148:0,7200:1000,7208:0,7260:8000,7268:0,7320:4000,7328:0,7380:80,7388:0,7440:80,7448:0,7500:8,7508:0" &
+run film m1_fly.st 7700 "6000:0,6060:8,6068:0,6120:20,6128:0,6180:8000,6188:0,6240:8000,6248:0,6900:8,6908:0,7000:1000,7008:0,7100:8,7108:0,7200:8,7208:0,7300:8,7308:0" &
+run call0 m1_fly.st 7000 "6000:0,6060:8,6068:0,6500:4000,6508:0,6800:8,6808:0" "6050:8007e0c4.4=0,6050:8007e0c0.4=7ffffffe" &
+run call2 m1_fly.st 7000 "6000:0,6060:8,6068:0,6500:4000,6508:0,6800:8,6808:0" "6050:8007e0c4.4=2,6050:8007e0c0.4=7ffffffe" &
+run call3 m1_fly.st 7000 "6000:0,6060:8,6068:0,6500:4000,6508:0,6800:8,6808:0" "6050:8007e0c4.4=3,6050:8007e0c0.4=7ffffffe" &
+run over m1_fly.st 7300 "6000:0" "6010:*8007e6ec.1=0,6011:80083786.2=1" &
 wait
 grep -h FAULT $out/*.txt
 python -I - $out <<'P'

@@ -36,3 +36,10 @@
 80043f7c close_map
 8002773c read_chunks
 80027988 read_world
+800204c4 open the pause screen
+8002056c load the pause screen of a level
+800215a0 play a briefing film
+80021e3c enter the pause screen
+80023998 open_common
+80023ab4 open_level
+80042624 open an archive

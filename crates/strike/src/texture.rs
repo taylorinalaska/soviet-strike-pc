@@ -2,7 +2,7 @@
 //!
 //! A page record: next, previous, y, own number (+12), state bits (+13), size class (+14),
 //! x (+16), frame last used (+18), owner (+20).
-use crate::{draw::texture_page, host::Host, list};
+use crate::{draw::texture_page, host::Host, list, strings};
 
 const FRAME: u32 = 0x8007_e334;
 /// Loaded page and reload count for each texture.
@@ -297,3 +297,75 @@ pub fn release(w: &mut impl Host, page: u32) {
     if w.r16(page + 18) == w.r16(FRAME) { count(w, class + 14, 1); }
     w.w8(page + 13, 0);
 }
+/// Release every page that touches a part of video memory. All ones if a locked page is there. (0x80036084)
+pub fn release_area(w: &mut impl Host, x: i32, y: i32, wide: i32, high: i32) -> i32 {
+    let mut r = 0;
+    let mut k = 0;
+    loop {
+        let sets = w.r32(0x8007_e330);
+        if k >= w.u8(sets) { return r; }
+        let set = w.r32(sets + 4 + k * 4);
+        let (n, pw, ph) = (w.u8(set + 12), w.u16(set + 16) as i32, w.u16(set + 18) as i32);
+        for i in 0..n {
+            let p = set + 20 + i * 24;
+            let (px, py) = (w.u16(p + 16) as i32, w.u16(p + 8) as i32);
+            if px < x + wide && x < px + pw && py < y + high && y < py + ph { if w.u8(p + 13) & 2 == 0 { release(w, p); } else { r = -1; } }
+        }
+        k += 1;
+    }
+}
+/// Move the first record of a ring (+0 first, +8 last) to its end, and return it. (0x80035234)
+pub fn take_first(w: &mut impl Host, ring: u32) -> u32 {
+    let p = w.r32(ring);
+    if p == ring + 4 { return 0; }
+    let (next, before) = (w.r32(p), w.r32(p + 4));
+    w.w32(before, next);
+    w.w32(next + 4, before);
+    let last = w.r32(ring + 8);
+    w.w32(last, p);
+    w.w32(p + 4, last);
+    w.w32(ring + 8, p);
+    w.w32(p, ring + 4);
+    p
+}
+/// Load a picture file (two headers of 8 bytes, the second with the size at +4, then the points) and keep it in a locked page.
+/// The page, or nothing if the file or the room for it is missing.
+pub fn load_page(w: &mut impl Host, name: u32, place: u32) -> Option<u32> {
+    const READ: u32 = 0x8001_e070;
+    let device = w.r32(0x8007_df38);
+    let f = w.call(0x8001_db4c, &[name, device]);
+    if (f as i32) < 0 { return None; }
+    let head = w.push(16);
+    w.call(READ, &[f, head + 8, 8, 0]);
+    w.call(READ, &[f, head, 8, 0]);
+    let (wide, high) = (w.i16(head + 4), w.i16(head + 6));
+    w.pop(16);
+    let bytes = (wide * high * 2) as u32;
+    let pixels = w.call(0x8001_f210, &[bytes, place]);
+    if pixels == 0 { return None; }
+    w.call(READ, &[f, pixels, bytes, 0]);
+    let k = w.call(0x8003_528c, &[1]);
+    let page = w.call(0x8003_5954, &[pixels, k, wide as u32, high as u32, 1]);
+    if page != 0 { lock(w, page); w.call(0x8001_d828, &[f]); }
+    w.call(0x8001_f334, &[pixels]);
+    Some(page)
+}
+const LEVEL_PAGE: u32 = 0x8007_e328;
+/// Load the level's own page of small pictures (its name with another ending). (0x80035094)
+pub fn load_level_page(w: &mut impl Host) -> u32 {
+    let name = w.push(48);
+    let level = w.r32(0x8007_e51c);
+    strings::copy(w, name, level);
+    let n = strings::length(w, name);
+    w.w8(name + n - 4, 0);
+    strings::append(w, name, 0x8007_e0b8);
+    let page = load_page(w, name, 1).unwrap_or(0);
+    w.pop(48);
+    w.w32(LEVEL_PAGE, page);
+    let (x, y) = if page == 0 { (0, 0) } else { (w.u16(page + 16), w.u16(page + 8)) };
+    w.w32(0x8007_e0b0, x);
+    w.w32(0x8007_e0b4, y);
+    0
+}
+/// (0x80035210)
+pub fn free_level_page(w: &mut impl Host) -> u32 { let p = w.r32(LEVEL_PAGE); unlock(w, p, 0); 0 }

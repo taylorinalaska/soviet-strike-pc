@@ -327,3 +327,16 @@ fn picture_part(w: &mut impl Host, s: u32, part: u32) {
 pub fn picture(w: &mut impl Host, s: u32) { picture_part(w, s, s + 14) }
 /// Stretched. (0x8009c90c in the menus)
 pub fn picture_stretched(w: &mut impl Host, s: u32) { picture_part(w, s, s + 10) }
+/// Outline of a shape given as for `flat_quad`. (0x80013bac)
+pub fn quad_outline(w: &mut impl Host, corners: u32, colour: u32) {
+    let p = slot(w);
+    w.w8(p + 3, 7);
+    w.w32(p + 4, colour | 0x4c00_0000);
+    w.w32(p + 0x1c, 0x5555_5555);
+    for k in 0..5 {
+        let c = corners + (k & 3) * 8;
+        let v = w.u16(c) | w.u16(c + 4) << 16;
+        w.w32(p + 8 + k * 4, v);
+    }
+    done(w);
+}

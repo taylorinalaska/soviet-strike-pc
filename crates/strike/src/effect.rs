@@ -3,7 +3,7 @@
 //! An effect object keeps: frame timers (+0x5a, +0x5b), animation frame (+0x5c), kind (+0x6c),
 //! attachment (+0x6d), flags (+0x70), life left (+0x72), position (+0x74), velocity (+0x80),
 //! acceleration (+0x8c), scale (+0x98), what it is attached to (+0x9c) and its sound (+0xa0).
-use crate::{draw, host::Host, land, list, math::{self, mul}, matrix, object::{self, FLAGS, ID, MODEL, POS, TIME}};
+use crate::{draw, host::Host, land, level, list, texture, math::{self, mul}, matrix, object::{self, FLAGS, ID, MODEL, POS, TIME}};
 
 const CLOCK: u32 = 0x8007_e694;
 fn flags(w: &mut impl Host, o: u32, clear: u32, set: u32) -> u32 { let v = w.u16(o + 0x70); w.w16(o + 0x70, (v & !clear | set) as u16); v }
@@ -302,4 +302,67 @@ pub fn scatter(w: &mut impl Host, from: u32, noisy: u32) -> u32 {
     let id = create(w, d);
     w.pop(0x80);
     id
+}
+/// Fire pictures: fifty running effects of 32 bytes, fourteen sequences of 12 (zero, frames, count), the page and the frames.
+const RUNNING: u32 = 0x8007_e3cc;
+const SEQUENCES: u32 = 0x8007_e3b0;
+const SEQUENCE_COUNT: u32 = 0x8007_e3b4;
+const FRAMES: u32 = 0x8007_e3b8;
+const PAGE: u32 = 0x8007_e3c8;
+const FILE: u32 = 0x8007_e3d0;
+/// (0x800418c0)
+pub fn open(w: &mut impl Host) -> u32 {
+    let p = w.call(0x8001_f210, &[0x640, 1]);
+    w.w32(RUNNING, p);
+    for k in 0..50 { w.w8(p + k * 32 + 0x1b, 0); }
+    w.w32(SEQUENCE_COUNT, 14);
+    let sequences = w.call(0x8001_f210, &[0xa8, 1]);
+    w.w32(SEQUENCES, sequences);
+    let page = texture::load_page(w, 0x8001_0be8, 3).unwrap_or(0);
+    w.w32(PAGE, page);
+    let (x, y) = (w.u16(page + 16), w.u16(page + 8));
+    w.w32(0x8007_e3bc, x);
+    w.w32(0x8007_e3c0, y);
+    let file = level::load_resources(w, 0x8001_0bf4, 1);
+    w.w32(FILE, file);
+    let out = w.push(8);
+    let p = level::resource_data(w, file, 0x7478_6920, 1, out);
+    let n = w.r32(p + 4).wrapping_sub(8) / 12;
+    w.w32(FRAMES, p + 8);
+    w.w32(0x8007_e3c4, n);
+    for k in 0..n {
+        let f = p + 8 + k * 12;
+        let v = (w.u16(f) + x) << 2;
+        w.w16(f, v as u16);
+        for (a, d) in [(2, y), (8, x), (10, y)] { let v = w.u16(f + a) + d; w.w16(f + a, v as u16); }
+    }
+    for k in 0..14 {
+        let p = level::resource_data(w, file, 0x7365_7120, k + 1, out);
+        let (n, s) = (w.r32(p + 4).wrapping_sub(8) >> 4, sequences + k * 12);
+        w.w32(s + 4, p + 8); w.w32(s, 0); w.w32(s + 8, n);
+    }
+    w.pop(8);
+    0
+}
+/// (0x80041b44)
+pub fn close(w: &mut impl Host) -> u32 {
+    let p = w.r32(RUNNING);
+    w.call(0x8001_f334, &[p]);
+    let p = w.r32(FILE);
+    level::free_resources(w, p);
+    w.w32(FILE, 0);
+    let p = w.r32(SEQUENCES);
+    w.call(0x8001_f334, &[p]);
+    w.w32(SEQUENCES, 0);
+    w.w32(FRAMES, 0);
+    let p = w.r32(PAGE);
+    texture::unlock(w, p, 0);
+    w.w32(SEQUENCE_COUNT, 0);
+    0
+}
+/// Order in a sequence of effects: "A" sets a time, the others belong to the kind's own function. (0x800428dc)
+pub fn order(w: &mut impl Host, o: u32, kind: u32, m: u32, by: u32) -> u32 {
+    if w.u8(m) & 0x7f == 0x41 { let v = w.u8(m + 1) << 8; w.w32(o + 0x60, v); return 0; }
+    let f = w.r32(0x8007_5e70_u32.wrapping_add(kind));
+    w.call(f, &[o, kind, m, by])
 }

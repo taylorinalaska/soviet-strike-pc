@@ -649,3 +649,19 @@ pub fn queued(w: &mut impl Host, what: u32, options: u32) {
 }
 /// (0x80026698)
 pub fn forget(w: &mut impl Host, s: u32) { w.w32(s + 4, 0); }
+/// Stop every sound that belongs to an object. (0x8003a5e4)
+pub fn stop_all(w: &mut impl Host) {
+    const LIST: u32 = 0x8008_3e34;
+    loop {
+        let n = w.r32(LIST + 4);
+        if n == 0 { break; }
+        let p = w.r32(LIST);
+        let id = w.r32(last_number(p, n));
+        w.call(crate::player::SOUND, &[0x1d, 10, id, 0]);
+        let n = w.i32(LIST + 4);
+        crate::list::delete_record(w, LIST, n - 1);
+    }
+    w.w32(LIST + 16, 0);
+}
+/// Number of the sound in the last of `n` records of 36 bytes.
+fn last_number(list: u32, n: u32) -> u32 { list.wrapping_add(n * 0x24 - 0x20) }

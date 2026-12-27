@@ -364,3 +364,43 @@ pub fn message(w: &mut impl Host, o: u32, way: u32, m: u32, by: u32) -> u32 {
     if count != 0 && w.r32(d + 4) >> (what & 31) & 1 != 0 { let (id, first) = (w.r32(o + 0x20), w.u16(d + 10)); timer::run_events(w, by, id, first, count, what); }
     0
 }
+/// Take a passenger of one of these kinds off the list, or one of no such kind if none is given. (0x80031670)
+pub fn take_passenger(w: &mut impl Host, kinds: u32) -> u32 {
+    const KINDS: u32 = 0x1e00_0000;
+    let (list, count, kinds) = (ME + 0xd0, ME + 0xec, kinds & KINDS);
+    let n = w.r32(count);
+    for k in 0..n {
+        let o = w.r32(list + k * 4);
+        let d = w.r32(o + 0x10);
+        let v = w.r32(d + 0x20) & KINDS;
+        if if kinds == 0 { v != 0 } else { v & kinds == 0 } { continue; }
+        for i in k + 1..n { let v = w.r32(list + i * 4); w.w32(list + i * 4 - 4, v); }
+        w.w32(count, n - 1);
+        count_passengers(w);
+        return o;
+    }
+    0
+}
+/// (0x80030b64)
+pub fn show_parts(w: &mut impl Host) { let mut p = ME; while p != 0 { w.bits(p + 0x14, 0x4000_0000, 0); p = w.r32(p + 8); } }
+/// (0x80030ba4)
+pub fn hide_parts(w: &mut impl Host) { let mut p = ME; while p != 0 { w.bits(p + 0x14, 0, 0x4000_0000); p = w.r32(p + 8); } }
+/// Leave a copy of the helicopter where it is, and put the real one beside it, turned to one side. (0x8002d89c)
+pub fn step_aside(w: &mut impl Host) {
+    const COPY: u32 = ME + 0x140;
+    let m = w.r32(ME + 0x58);
+    w.bits(ME + 0x14, 0x1000_0000, 0);
+    for a in (0..0x140).step_by(4) { let v = w.r32(ME + a); w.w32(COPY + a, v); }
+    crate::create::swap_player(w, COPY);
+    w.w32(ME + 0xb0, 0x3_0000); w.w32(ME + 0xc0, 0); w.w32(ME + 0xc4, 0);
+    w.bits(ME + 0x14, 0, 0x1000_0000);
+    let (x, z, turn) = (w.i32(ME + 0x2c), w.i32(ME + 0x34), w.r32(ME + 0x38));
+    w.set(ME + 0xb4, x); w.set(ME + 0xb8, z); w.w32(ME + 0xbc, turn);
+    let odd = crate::list::random(w) & 1 != 0;
+    let (dx, dz) = (w.i32(m + 4) << 4, w.i32(m + 12) << 4);
+    let (x, z, turn) = if odd { (x.wrapping_sub(dx), z.wrapping_sub(dz), turn.wrapping_add(0x600_0000)) } else { (x.wrapping_add(dx), z.wrapping_add(dz), turn.wrapping_sub(0x600_0000)) };
+    w.w32(ME + 0x38, turn & 0xfff_ffff);
+    w.set(ME + 0x2c, x); w.set(ME + 0x34, z);
+    let h = w.call(0x8009_accc, &[x as u32, z as u32]) as i32;
+    w.set(ME + 0x30, h.wrapping_add(0x3_0000));
+}

@@ -895,6 +895,124 @@ pub const COMMON: &[Native] = natives! {
     0x800353ac game::open_textures(0 1) true;
     0x80036f88 game::open_panel() false;
     0x80037320 game::close_panel() false;
+    0x80042324 archive::to_sound(0 1) true;
+    0x80042414 archive::from_sound(0 1 2) true;
+    0x8004250c archive::to_single(0 1) true;
+    0x80042570 archive::to_shared(0 1) true;
+    0x80042618 archive::from_memory(0 1 2) true;
+    0x80042624 archive::open(0 1) true;
+    0x800427f0 archive::close(0) false;
+    0x800204b8 pause::set_call(0) false;
+    0x800202ac pause::read_entries(0 1 2) false;
+    0x800204c4 pause::open() false;
+    0x8002056c pause::load(0) false;
+    0x80020664 pause::free_entries() false;
+    0x800206b4 pause::unload() false;
+    0x800206dc pause::close() false;
+    0x800206fc pause::stage(0 1) true;
+    0x80020824 pause::picture_number() true;
+    0x800208ac pause::next_page() false;
+    0x80020928 pause::choose(0 1) false;
+    0x800209fc pause::random(0) true;
+    0x80020a34 pause::map_point(0 1 2 3) false;
+    0x80020b68 pause::mark(0) false;
+    0x80020bcc pause::mark_of_mission(0) false;
+    0x80020c6c pause::mark_coloured(0 1) false;
+    0x80020cec pause::unknown() false;
+    0x80020da0 pause::group_marks(0) false;
+    0x80020e94 pause::mission_marks(0) false;
+    0x80020fa0 pause::call_marks(0) false;
+    0x80023920 pause::text(0) true;
+    0x8002398c pause::end_text() false;
+    0x800210a0 pause::draw_briefing(0) false;
+    0x80021340 pause::draw_title(0) false;
+    0x800213ac pause::show_plain() false;
+    0x800215a0 pause::play_film() false;
+    0x80021810 pause::stop_recording() false;
+    0x8002183c pause::buttons() false;
+    0x80021b88 pause::is_open(0 1) true;
+    0x80021cf4 pause::count_open(0) false;
+    0x80021d88 pause::count_all_open(0 1) false;
+    0x80021e08 pause::stop_pressed() true;
+    0x80021e3c pause::enter() false;
+    0x80021f70 pause::leave() false;
+    0x80022034 pause::cut(0 1 2) false;
+    0x8002208c pause::draw_state(0 1 2) false;
+    0x8002223c pause::draw_list(0) false;
+    0x8002247c pause::draw_map() false;
+    0x80022624 pause::start_call() false;
+    0x80022754 pause::update_call() false;
+    0x80022860 pause::title_width() true;
+    0x800228d4 pause::draw() false;
+    0x80022b1c pause::call_name(0 1) false;
+    0x80022b58 pause::get_buffers() false;
+    0x80022ba0 pause::free_buffers() false;
+    0x80022be4 pause::helicopter_picture(0 1 2 3 4) false;
+    0x80023094 pause::clear_dark(0) false;
+    0x80023040 pause::read(0 1) true;
+    0x80023180 pause::decode(0 1) false;
+    0x8002320c pause::load_briefing_picture() false;
+    0x80023240 pause::load_pictures() false;
+    0x800232d8 pause::draw_helicopter() false;
+    0x800233b0 pause::draw_edges() false;
+    0x80023548 pause::draw_frame() false;
+    0x80023798 pause::draw_background() false;
+    0x80023998 pause::open_common(0) false;
+    0x80023a38 pause::close_common() false;
+    0x80023ab4 pause::open_level(0 1) false;
+    0x80023af4 pause::close_level() false;
+    0x80023b3c pause::load_picture() false;
+    0x80023b64 pause::draw_picture() false;
+    0x80023bd8 pause::diamond(0 1 2) false;
+    0x80023c40 pause::square(0 1 2) false;
+    0x80023c8c pause::triangle(0 1 2) false;
+    0x80023cf4 pause::shape_at(0 1 2 3) false;
+    0x80023e10 pause::copy_text(0 1) false;
+    0x80051310 strings::find_char(0 1) true;
+    0x80038514 speech::was_said(0) true;
+    0x80013bac draw::quad_outline(0 1) false;
+    0x80025cf8 bank::take(0) true;
+    0x80025d18 bank::give_back(0) false;
+    0x80025d58 bank::open(0) true;
+    0x80025e54 bank::close() true;
+    0x80025ea8 bank::open_songs(0 1) true;
+    0x8002600c bank::close_songs() false;
+    0x80044fc0 film::start_decoder() false;
+    0x80044ff4 film::pause_decoder() false;
+    0x80045014 film::restart_decoder() false;
+    0x80045034 film::open_decoder() false;
+    0x80045088 film::close_decoder() false;
+    0x80044268 film::take(0 1) true;
+    0x80044288 film::give_back(0) false;
+    0x8002cc34 film::show(0 1 2) true;
+    0x80036374 kinds::plain(0 1 2) true;
+    0x8003685c kinds::building(0 1 2) true;
+    0x80036934 kinds::moving(0 1 2) true;
+    0x800369a4 kinds::push(0 1 2) true;
+    0x80036b8c kinds::speed(0 1 2) true;
+    0x80036bb8 kinds::light_building(0 1 2) true;
+    0x800317e4 kinds::jointed(0 1 2) true;
+    0x800455c0 kinds::turret(0 1 2) true;
+    0x8004563c kinds::arm_turret(0 1 2) true;
+    0x80033d74 kinds::arm_person(0 1 2) true;
+    0x80034ce0 kinds::person_speed(0 1 2) true;
+    0x80033d94 kinds::person(0 1 2) true;
+    0x80037ef0 speech::caption(0) false;
+    0x80038000 speech::say(0 1) false;
+    0x80038550 speech::forget_tension() false;
+    0x800389f0 speech::clear_counts() true;
+    0x80036084 texture::release_area(0 1 2 3) true;
+    0x80035234 texture::take_first(0) true;
+    0x80035094 texture::load_level_page() true;
+    0x80035210 texture::free_level_page() true;
+    0x800418c0 effect::open() true;
+    0x80041b44 effect::close() true;
+    0x800428dc effect::order(0 1 2 3) true;
+    0x8003a5e4 sound::stop_all() false;
+    0x80031670 player::take_passenger(0) true;
+    0x80030b64 player::show_parts() false;
+    0x80030ba4 player::hide_parts() false;
+    0x8002d89c player::step_aside() false;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -1069,9 +1187,11 @@ pub const LIBRARY: &[u32] = &[0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x
     // Disc: find a place in a file, read.
     0x8001dd78, 0x8001e070,
     // Films and recordings: next frame, play a film, start, step and stop a recording.
-    0x800524b0, 0x800540b4, 0x80056884, 0x800568c0, 0x8005660c,
+    0x800524b0, 0x800540b4, 0x80056884, 0x800568c0, 0x8005660c, 0x800567f4,
     // Picture decoder: start, size, decode, stop.
-    0x8003977c, 0x800396c0, 0x80039a5c, 0x800397fc,
+    0x8003977c, 0x800396c0, 0x80039a5c, 0x800397fc, 0x80039740, 0x8003979c,
+    // Sound memory: write, read, wait.
+    0x8006e050, 0x8006dff0, 0x8006e17c,
     // Counter; in the menus: stop and start the credits' music.
     0x8005c350, 0x0009e76c, 0x0009e800];
 /// Stand in for a library call: do what the game waits for, and hash what it would send.
@@ -1083,13 +1203,13 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     match f {
         0x8005_d780 | 0x8005_d814 | 0x8005_d878 | 0x8005_d8dc => { (m.ram_r32(a), m.ram_r32(a + 4)).hash(&mut h); (if matches!(f, 0x8005_d878 | 0x8005_d814) { 0 } else { b }, if matches!(f, 0x8005_d780 | 0x8005_d8dc) { c } else { 0 }).hash(&mut h); }
         0x8005_da58 => (a, b).hash(&mut h),
-        0x8005_24b0 | 0x8005_40b4 => (a, b, c).hash(&mut h),
+        0x8005_24b0 | 0x8005_40b4 | 0x8005_67f4 => (a, b, c).hash(&mut h),
         0x8005_6884 => (a, b).hash(&mut h),
         0x8003_96c0 => (a, b).hash(&mut h),
         0x8003_9a5c => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..3 { m.ram_r32(m.r[29] + 16 + k * 4).hash(&mut h); } }
-        0x8005_68c0 | 0x8005_660c | 0x8003_977c | 0x8003_97fc | 0x0009_e76c | 0x0009_e800 => {}
+        0x8005_68c0 | 0x8005_660c | 0x8003_977c | 0x8003_979c | 0x8003_97fc | 0x0009_e76c | 0x0009_e800 => {}
         0x8001_dd78 | 0x8001_e070 => (a, b, c).hash(&mut h),
-        0x8007_27ac | 0x8007_2828 | 0x8006_145c => (a, b).hash(&mut h),
+        0x8006_e050 | 0x8006_dff0 | 0x8003_9740 | 0x8007_27ac | 0x8007_2828 | 0x8006_145c => (a, b).hash(&mut h),
         0x8006_1498 => (a, b, c, m.r[7]).hash(&mut h),
         0x8006_aa68 => (a, b, c).hash(&mut h),
         0x8006_9b00 | 0x8006_a6b4 | 0x8006_9ef0 => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..if f == 0x8006_9ef0 { 1 } else { 3 } { m.ram_r32(m.r[29] + 16 + k * 4).hash(&mut h); } }
@@ -1101,6 +1221,8 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
         0x8005_d878 => { let size = m.ram_r32(a + 4); for k in 0..((size & 0xffff) * (size >> 16) / 2).min(0x4_0000) { m.write32(b + k * 4 & !3, 0x739c_0001); } }
         0x8007_1758 => m.r[2] = (m.recorded.as_ref().map_or(0, |r| r.len()) as u32 * 7919 + 12345) & 0x7fff,
         0x8003_9c58 | 0x8003_9cb4 => m.r[2] = 1,
+        0x8006_e050 | 0x8006_dff0 => m.r[2] = b.min(0x7f000),
+        0x8006_e17c => m.r[2] = 1,
         0x8007_2848 | 0x8006_df5c | 0x8006_9b00 => m.r[2] = 0,
         // The screen switch that the vertical blank interrupt would do.
         0x8005_c430 if a == !0 => m.r[2] = m.recorded.as_ref().map_or(0, |r| r.len()) as u32,
