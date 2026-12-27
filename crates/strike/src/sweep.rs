@@ -153,3 +153,10 @@ fn hit_box(w: &mut impl Host, start: V3, way: V3, centre: V3, half: V3, grow: i3
     }
     Some(p)
 }
+/// Visit objects within `reach` of a point: `first` picks which to consider, `last` acts on those
+/// in range and may stop the search. (0x800330f0)
+#[allow(clippy::too_many_arguments)]
+pub fn visit_near(w: &mut impl Host, x: i32, z: i32, reach: i32, first: u32, first_arg: u32, last: u32, last_arg: u32, with_radius: u32) {
+    for (a, v) in [(0x8007_e608, 0), (0x8007_e580, 0x8003_3620), (0x8007_e31c, first_arg), (0x8007_e320, last), (0x8007_e324, last_arg), (0x8007_e318, first), (AT_X, x as u32), (AT_Z, z as u32), (REACH, reach as u32)] { w.w32(a, v); }
+    search(w, with_radius);
+}

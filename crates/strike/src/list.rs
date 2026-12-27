@@ -129,3 +129,59 @@ pub fn next_message(w: &mut impl Host, kind: u32, body: u32) -> bool {
     if n < 9 { for k in 0..4 { w.w8(body + k, 0); } } else { for k in 0..(n - 8) as u32 { let v = w.r8(buf + 8 + k); w.w8(body + k, v); } }
     true
 }
+/// Write to a ring buffer as much as fits. (0x80014204)
+pub fn ring_write(w: &mut impl Host, ring: u32, from: u32, want: i32) -> i32 {
+    let [base, size, mask, read, write] = [0, 4, 8, 12, 16].map(|k| w.r32(ring + k));
+    let n = want.min((size as i32).wrapping_sub((write.wrapping_sub(read) & mask) as i32 + 1));
+    if n > 0 {
+        for k in 0..n as u32 { let p = write + k; let v = w.r8(from + k); w.w8(base + if p >= size { p - size } else { p }, v); }
+        let end = write + n as u32;
+        w.w32(ring + 16, (if size < end { end - size } else { end }) & mask);
+    }
+    n
+}
+/// Bytes in a zero-terminated table of pairs, terminator included. (0x80026414)
+pub fn pairs_size(w: &mut impl Host, t: u32) -> i32 { if t == 0 { return 0; } let mut n = 0; while w.r32(t + n) != 0 { n += 8; } n as i32 + 8 }
+/// Send a message with a table of pairs. (0x8002644c)
+pub fn send_message(w: &mut impl Host, kind: u32, table: u32) -> i32 {
+    let (q, buf) = (w.r32(0x8007_e5a4), w.r32(0x8007_e5ac));
+    let body = pairs_size(w, table);
+    let n = body + 8;
+    let used = w.r32(q + 16).wrapping_sub(w.r32(q + 12)) & w.r32(q + 8);
+    if n > w.i32(q + 4).wrapping_sub(used as i32 + 1) { return 0; }
+    w.set(buf, n);
+    w.w32(buf + 4, kind);
+    for k in 0..body as u32 { let v = w.r8(table + k); w.w8(buf + 8 + k, v); }
+    ring_write(w, q, buf, n)
+}
+/// Sort a counted table of (key, value) pairs, largest value first. (0x80042f20)
+pub fn sort_falling(w: &mut impl Host, t: u32) { sort(w, t, |v, other| v > other) }
+/// Smallest value first. (0x80043038)
+pub fn sort_rising(w: &mut impl Host, t: u32) { sort(w, t, |v, other| v < other) }
+/// Shell sort. The step sequence matters: it decides the order of equal values.
+fn sort(w: &mut impl Host, t: u32, before: impl Fn(i32, i32) -> bool) {
+    let n = w.i32(t);
+    let mut gap = 1;
+    while gap <= n { gap = gap * 3 + 1; }
+    while gap > 2 {
+        gap /= 3;
+        for i in gap..n {
+            let at = |k: i32| t + 4 + k as u32 * 8;
+            let (key, v) = (w.r32(at(i)), w.i32(at(i) + 4));
+            let mut j = i - gap;
+            while j >= 0 && before(v, w.i32(at(j) + 4)) { copy(w, at(j), at(j + gap), 2); j -= gap; }
+            if j + gap != i { w.w32(at(j + gap), key); w.set(at(j + gap) + 4, v); }
+        }
+    }
+}
+/// Find a record in a sorted table with a comparison function. (0x800514bc)
+pub fn search(w: &mut impl Host, key: u32, mut base: u32, mut n: i32, size: u32, compare: u32) -> u32 {
+    while n != 0 {
+        let p = base.wrapping_add(((n >> 1) as u32).wrapping_mul(size));
+        let c = w.call(compare, &[key, p]) as i32;
+        if c == 0 { return p; }
+        if c > 0 { base = p + size; n -= 1; }
+        n >>= 1;
+    }
+    0
+}

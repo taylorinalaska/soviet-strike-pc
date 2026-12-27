@@ -34,11 +34,11 @@ pub fn think(w: &mut impl Host, o: u32) -> u32 {
     if w.u16(o + 0x70) & 0x800 != 0 && w.u8(o + 0x5b) > 1 {
         flags(w, o, 0x800, 0);
         let scale = w.r32(o + 0x98);
-        w.call(0x8004_0858, &[o + POS, 0, scale, 2, 0, 0, 0, 0, 0, 0, 0]);
+        start(w, o + POS, 0, scale as i32, 2, 0, 0, 0, 0, 0, 0, 0);
     }
     if w.u16(o + 0x70) & 2 != 0 {
         let k = w.u8(o + 0x6d);
-        if k < w.u8(o + 0x6e) { w.w8(o + 0x6d, k as u8 + 1); let id = w.r32(o + ID); w.w32(o + 0xd8, id); w.call(0x8004_0838, &[o + 0xa8]); }
+        if k < w.u8(o + 0x6e) { w.w8(o + 0x6d, k as u8 + 1); let id = w.r32(o + ID); w.w32(o + 0xd8, id); create(w, o + 0xa8); }
     }
     0
 }
@@ -63,7 +63,7 @@ fn animate(w: &mut impl Host, o: u32, kind: u32, n: u32) {
             light_ground(w, p[0], p[2], r as i32);
         }
     }
-    if w.u16(o + 0x70) & 8 != 0 && list::random(w) & 0xffff < 0x4000 { w.call(0x8004_0520, &[o + 0x6c, 1]); }
+    if w.u16(o + 0x70) & 8 != 0 && list::random(w) & 0xffff < 0x4000 { scatter(w, o + 0x6c, 1); }
 }
 /// Move an effect, or keep it on what it is attached to. (0x80040cf0)
 pub fn travel(w: &mut impl Host, o: u32) -> u32 {
@@ -195,4 +195,92 @@ pub fn light_ground(w: &mut impl Host, x: i32, z: i32, reach: i32) {
             land::set_cell_light(w, row, col, (v >> 16) as u32);
         }
     }
+}
+
+/// Start an effect at a point. (0x80040858)
+///
+/// The description passed on is: look, attachment, attachment group, delay; flags, life; position;
+/// velocity; acceleration; scale; what it is attached to; sound and its number.
+#[allow(clippy::too_many_arguments)]
+pub fn start(w: &mut impl Host, at: u32, speed: u32, scale: i32, look: u32, life: u32, flags: u32, sound: u32, number: u32, host: u32, group: u32, point: u32) {
+    let f = w.push(0x98);
+    let d = f + 0x18;
+    let get = |w: &mut _, p: u32| if p == 0 { [0; 3] } else { Host::vec(w, p) };
+    let (p, v) = (get(w, at), get(w, speed));
+    for (k, b) in [look, point, group, 3].into_iter().enumerate() { w.w8(d + k as u32, b as u8); }
+    w.w16(d + 4, flags as u16 | 0x8001);
+    w.w16(d + 6, life as u16);
+    w.set_vec(d + 8, p);
+    w.set_vec(d + 0x14, v);
+    w.set_vec(d + 0x20, [0; 3]);
+    for (k, v) in [scale as u32, host, sound, number].into_iter().enumerate() { w.w32(d + 0x2c + k as u32 * 4, v); }
+    create(w, d);
+    w.pop(0x98);
+}
+/// Create an effect from a description. (0x80040540, 0x80040838)
+pub fn create(w: &mut impl Host, d: u32) -> u32 {
+    let flags = w.u16(d + 4);
+    if w.r32(0x8007_e718) & 1 == 0 && flags & 2 == 0 && w.r32(d + 4) & 0xffff_0004 != 4 { return 0; }
+    let scale = w.i32(d + 0x2c).min(0x2_0000);
+    w.set(d + 0x2c, scale);
+    if scale == 0 { return 0; }
+    let f = w.push(0x70);
+    let r = f + 0x18;
+    let mut p = [0; 3]; // unset in the original when the thing it should sit on is gone
+    if flags & 0x20 == 0 { p = w.vec(d + 8); p[1] = p[1].wrapping_add(1); } else {
+        let id = w.r32(d + 0x30);
+        let host = list::by_id(w, id);
+        if host != 0 { p = w.vec(host + POS); }
+    }
+    p[1] = p[1].max(land::height(w, p[0], p[2]));
+    w.set_vec(r, p);
+    if flags & 0x200 != 0 { let k = blast(w, r); w.w8(d, k); }
+    if w.r8(d) == 9 { w.w16(d + 4, flags as u16 | 0x800); }
+    for k in 3..17 { w.w32(r + k * 4, 0); }
+    let v = w.vec(d + 0x14);
+    w.set_vec(r + 0x18, v);
+    let t = w.r32(CLOCK);
+    w.w32(r + 0x24, t);
+    w.w32(r + 0x2c, d);
+    let flags = w.u16(d + 4);
+    let kind = if flags & 2 != 0 { 0x8007_63bc } else if flags & 0x10 != 0 { 0x8007_6340 } else { 0x8007_62c4 };
+    let id = crate::spawn::add(w, kind, 0, 0, r);
+    if w.u16(d + 4) & 0x4012 == 0 {
+        let n = w.i32(d + 0x2c);
+        if n > 0x1_0000 { for _ in 0..(n >> 16) * (n >> 16) { scatter(w, d, 0); } }
+    }
+    w.pop(0x70);
+    id
+}
+/// One of the explosion looks; not the ground one in the air.
+fn blast(w: &mut impl Host, at: u32) -> u8 {
+    let high = land::clearance(w, at) >= 0x8000;
+    let k = (list::random(w) & 3) as u8 + 9;
+    if high && k == 12 { 11 } else { k }
+}
+/// Add a smaller effect near another. (0x8004021c, 0x80040520)
+pub fn scatter(w: &mut impl Host, from: u32, noisy: u32) -> u32 {
+    let big = w.i32(from + 0x2c);
+    let scale = mul(big, (list::random(w) & 0xffff) as i32);
+    if scale <= 0xbfff { return 0; }
+    let f = w.push(0x80);
+    let d = f + 0x30;
+    let delay = list::random(w) & 3;
+    let mut p = w.vec(from + 8);
+    for k in [0, 2] { p[k] = p[k].wrapping_add(mul((list::random(w) & 0x1_ffff) as i32, big).wrapping_sub(big) >> 1); }
+    let mut look = w.r8(from);
+    if look > 8 { p[1] = p[1].wrapping_add(mul(big, (list::random(w) & 0x3fff) as i32)); }
+    w.set_vec(d + 8, p);
+    if look > 8 { look = blast(w, d + 8); }
+    w.w32(d, look as u32 | delay << 24);
+    w.w32(d + 4, if look == 9 { 0x8991 } else { 0x8191 });
+    for k in 5..15 { w.w32(d + k * 4, 0); }
+    w.set(d + 0x2c, scale);
+    if noisy != 0 {
+        w.w32(d + 0x34, 0x14);
+        w.w32(d + 0x38, if scale > 0x1_8000 { 0xb } else if scale > 0x8000 { 0xc } else { 0xd });
+    }
+    let id = create(w, d);
+    w.pop(0x80);
+    id
 }

@@ -25,3 +25,30 @@ pub fn section_on(w: &mut impl Host, p: u32) -> u32 {
     }
     w.u8(p + 0x35)
 }
+/// Play everything due by `now`; returns when to come back. (0x8005a130)
+pub fn play(w: &mut impl Host, s: u32, now: u32) -> u32 {
+    let f = w.push(0x38);
+    let note = f + 0x10;
+    if w.r32(s + 0x20) <= now {
+        loop {
+            if w.r32(s + 0x28) != 0 && w.r32(s + 0x24) == 0 { w.w32(s + 0x20, now.wrapping_add(0x8a6_d800)); break; }
+            let step = w.r32(s + 0x44);
+            if w.r8(step + 2) == 0xff {
+                w.w32(s + 0x28, 1);
+                if w.r32(s + 0x24) == 0 { break; }
+                w.call(0x8005_a59c, &[s]);
+                let t = w.r32(s + 0x20);
+                let t = next_time(w, s, t);
+                if now < t { w.w32(s + 0x20, t); break; }
+            }
+            if section_on(w, s) as u8 != 0 && w.call(0x8005_a274, &[s, note, now]) != 0 { w.call(0x8005_9a60, &[s, note]); }
+            skip_step(w, s);
+            let t = w.r32(s + 0x20);
+            let t = next_time(w, s, t);
+            w.w32(s + 0x20, t);
+            if t > now { break; }
+        }
+    }
+    w.pop(0x38);
+    w.r32(s + 0x20)
+}

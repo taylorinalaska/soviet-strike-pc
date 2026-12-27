@@ -37,7 +37,7 @@ impl Host for World<'_> {
     }
 }
 /// A function's arguments: four registers, then the stack.
-fn args(m: &mut Machine) -> [u32; 10] { let sp = m.r[29]; std::array::from_fn(|k| if k < 4 { m.r[4 + k] } else { m.ram_r32(sp + k as u32 * 4) }) }
+fn args(m: &mut Machine) -> [u32; 12] { let sp = m.r[29]; std::array::from_fn(|k| if k < 4 { m.r[4 + k] } else { m.ram_r32(sp + k as u32 * 4) }) }
 
 // Pure functions take and return plain values, so these write the results where the original does.
 mod pure {
@@ -209,6 +209,84 @@ pub const COMMON: &[Native] = natives! {
     0x8003ce1c motion::step_forward(0 1 2 3) false;
     0x800142ec list::ring_read(0 1 2) true;
     0x8002650c list::next_message(0 1) true;
+    0x800194f4 camera::transpose(0 1) false;
+    0x80018f9c camera::invert(0 1) false;
+    0x80016cd8 camera::move_to(0) false;
+    0x80016e40 camera::move_forward(0) false;
+    0x80016f04 camera::place(0 1 2 3) false;
+    0x800296ec route::kind(0) true;
+    0x8003d6e8 route::set_wait(0 1) false;
+    0x8003d744 route::clear_wait(0 1) false;
+    0x8002973c route::blocked(0) true;
+    0x800298dc route::next_step(0) false;
+    0x8003dfb0 route::follow(0 1 2) false;
+    0x8003dd18 route::travel(0 1) false;
+    0x8003fa34 shot::fly(0) true;
+    0x8003ee3c shot::think(0 1 2 3) true;
+    0x8003f774 shot::trail(0) false;
+    0x8003fc3c shot::hit_ground(0) true;
+    0x8003fab4 shot::land_hit(0) false;
+    0x80040858 effect::start(0 1 2 3 4 5 6 7 8 9 10) false;
+    0x80040540 effect::create(0) true;
+    0x80040838 effect::create(0) false;
+    0x8004021c effect::scatter(0 1) true;
+    0x80040520 effect::scatter(0 1) false;
+    0x800196b0 spawn::take(0) true;
+    0x800196e0 spawn::give(0 1) false;
+    0x80023f00 spawn::give_model(0) false;
+    0x80019a74 spawn::new_id(0 1) true;
+    0x80019b04 spawn::free_id(0 1) false;
+    0x80019a30 spawn::set_permanent(0 1 2) false;
+    0x80045fd4 spawn::allocate(0) true;
+    0x800460a4 spawn::free(0) true;
+    0x80046138 spawn::join(0 1) false;
+    0x800464bc spawn::detach(0) false;
+    0x8003b7b4 spawn::set_up(0 1) true;
+    0x80027868 spawn::model_number(0 1) true;
+    0x8004626c spawn::create(0 1 2 3) true;
+    0x80046208 spawn::add(0 1 2 3) true;
+    0x80047b34 spawn::enter(0) false;
+    0x8004813c spawn::enter_list(0) false;
+    0x8003b694 spawn::drop_model(0) false;
+    0x8004819c spawn::free_waiting() false;
+    0x80033ff4 vehicle::think(0) true;
+    0x800341f0 vehicle::patrol(0) true;
+    0x8003a9dc vehicle::damage(0 1 2) false;
+    0x80034b50 vehicle::target(0 1) true;
+    0x80049b94 vehicle::armed_think(0) true;
+    0x80049c04 vehicle::armed_patrol(0) true;
+    0x800456f4 vehicle::aim(0) true;
+    0x8004c0b0 vehicle::fire(0 1 2) true;
+    0x800245d8 vehicle::in_sight(0 1 2) true;
+    0x80036bf8 vehicle::rotate(0) true;
+    0x8003c67c vehicle::place(0) true;
+    0x8003ca90 vehicle::part_place(0 1 2 3) true;
+    0x8003cc94 vehicle::draw(0) true;
+    0x8003cb5c vehicle::shadows(0) false;
+    0x800330f0 sweep::visit_near(0 1 2 3 4 5 6 7) false;
+    0x8002cb1c player::gauge(0 1 2) true;
+    0x8002cb38 player::status_field(0 1 2) true;
+    0x8003056c player::set_hover() false;
+    0x800305ec player::release_load() false;
+    0x8002d300 player::engine_sound() false;
+    0x8002f280 player::engine_volume() false;
+    0x8002d610 player::finish_message() false;
+    0x8002d6a0 player::burn_fuel() false;
+    0x8002f194 player::rescue_steps() false;
+    0x80030e28 player::look_at(0) true;
+    0x80014204 list::ring_write(0 1 2) true;
+    0x80026414 list::pairs_size(0) true;
+    0x8002644c list::send_message(0 1) true;
+    0x80042f20 list::sort_falling(0) false;
+    0x80043038 list::sort_rising(0) false;
+    0x800514bc list::search(0 1 2 3 4) true;
+    0x80017890 pad::binding(0 1 2 3) true;
+    0x80017a38 pad::poll(0 1) true;
+    0x8001f470 pad::raw_buttons(0) true;
+    0x8001f4e0 pad::buttons(0) false;
+    0x8001f764 pad::replayed(0 1) true;
+    0x8005a130 song::play(0 1) true;
+    0x80037224 draw::gauge_colour(0 1 2) true;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {

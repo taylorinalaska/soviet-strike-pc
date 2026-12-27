@@ -155,7 +155,8 @@ fn check(m: &mut Machine) {
             for &(a, v) in j1.iter().chain(&j2) { old.entry(a).or_insert(v); }
             let word = |e: &BTreeMap<u32, u8>, a: u32| (0..4).fold(0u32, |w, k| { let b = (a & !3) + k; w | (*e.get(&b).or(old.get(&b)).unwrap_or(&m.byte(b)) as u32) << (8 * k) });
             let temporary = |v: u32| { let (v, sp) = (v & 0x1fff_ffff, sp & 0x1fff_ffff); v < sp && v + 0x2000 > sp };
-            let differs = |a: &u32| !junk.contains(a) && !(temporary(word(&e1, *a)) && temporary(word(&e2, *a)));
+            // The harness's own return address is not a value the game ever sees.
+            let differs = |a: &u32| !junk.contains(a) && word(&e2, *a) != crate::cpu::STOP && !(temporary(word(&e1, *a)) && temporary(word(&e2, *a)));
             let want: Vec<_> = e2.iter().filter(|(a, v)| e1.get(a) != Some(v) && differs(a)).take(4).collect();
             let first = want.first().map(|w| *w.0);
             let extra: Vec<_> = e1.iter().filter(|(a, _)| !e2.contains_key(a) && differs(a)).take(4).collect();

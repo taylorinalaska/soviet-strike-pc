@@ -208,3 +208,5 @@ pub fn text_shadowed(w: &mut impl Host, s: u32, x: i32, y: i32, wide: i32, colou
     text_colour(w, colour);
     one(w, 0);
 }
+/// Colour of a gauge reading: normal, low or critical. (0x80037224)
+pub fn gauge_colour(w: &mut impl Host, v: i32, low: i32, critical: i32) -> u32 { let k = if v > low { 0 } else if critical < v { 1 } else { 2 }; text_colour(w, k); k }

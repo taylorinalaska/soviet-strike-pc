@@ -2,7 +2,7 @@
 //!
 //! An object can be a chain of parts. Each part points at its kind, whose first word is a
 //! four-letter name and whose words from +0x44 are methods.
-use crate::{host::Host, land, list, math::{self, mul}, matrix, model, motion, sweep};
+use crate::{host::Host, land, list, math::{self, mul}, matrix, model, motion, shot, sweep};
 
 /// Next part of the same object.
 pub const PART: u32 = 8;
@@ -24,29 +24,29 @@ pub const MODEL: u32 = 0x58;
 
 // Flag bits.
 const FRONT: u32 = 0x8000_0000;
-const BIG: u32 = 0x4000_0000;
+pub const BIG: u32 = 0x4000_0000;
 /// MODEL points at a placed copy of the model.
-const PLACED: u32 = 0x1000_0000;
-const LISTED: u32 = 0x200_0000;
+pub const PLACED: u32 = 0x1000_0000;
+pub const LISTED: u32 = 0x200_0000;
 const IN_GRID: u32 = 0x100_0000;
-const DYING: u32 = 0x80_0000;
+pub const DYING: u32 = 0x80_0000;
 const SIZED: u32 = 0x40_0000;
-const ASLEEP: u32 = 0x10_0000;
+pub const ASLEEP: u32 = 0x10_0000;
 /// Being looked at; adding, removing and freeing wait until it clears.
 const BUSY: u32 = 0x1_0000;
 const FREE_LATER: u32 = 0x8000;
 const REMOVE_LATER: u32 = 0x4000;
 /// Kind flag: has no model.
-const NO_MODEL: u32 = 0x200_0000;
+pub const NO_MODEL: u32 = 0x200_0000;
 
 const CLOCK: u32 = 0x8007_e694;
 /// 32 x 32 lists of 24 bytes: head, count, flags, largest radius.
 const CELLS: u32 = 0x8008_9cb8;
 const WIDEST: u32 = 0x8007_e728;
 
-fn kind_flags(w: &mut impl Host, o: u32) -> u32 { let k = w.r32(o + KIND); w.r32(k + 0x14) }
+pub fn kind_flags(w: &mut impl Host, o: u32) -> u32 { let k = w.r32(o + KIND); w.r32(k + 0x14) }
 /// Call a method of the object's kind. The second argument is always the method's own number.
-fn method(w: &mut impl Host, o: u32, at: u32, a: u32, b: u32) -> u32 { let k = w.r32(o + KIND); let f = w.r32(k + at); w.call(f, &[o, at - 0x2c, a, b]) }
+pub fn method(w: &mut impl Host, o: u32, at: u32, a: u32, b: u32) -> u32 { let k = w.r32(o + KIND); let f = w.r32(k + at); w.call(f, &[o, at - 0x2c, a, b]) }
 
 /// Streamed model by number for a map block. (0x80044cc8)
 pub fn block_model(w: &mut impl Host, k: i32, layer: u32) -> u32 {
@@ -272,14 +272,14 @@ pub fn sweep(w: &mut impl Host, o: u32, from: u32, to: u32) {
         let id = w.r32(o + 0xd0);
         let owner = list::by_id(w, id);
         w.w32(0x8007_e2f8, owner);
-        hit = w.call(0x8003_fc3c, &[o]);
+        hit = shot::hit_ground(w, o) as u32;
     }
     w.w32(0x8007_e300, 0);
     w.w32(0x8007_e580, 0x8003_22b8);
     sweep::search(w, 1);
     let other = w.r32(0x8007_e300);
     if other == 0 {
-        if hit != 0 { w.call(0x8003_fab4, &[o]); }
+        if hit != 0 { shot::land_hit(w, o); }
         return;
     }
     let id = w.r32(other + ID);

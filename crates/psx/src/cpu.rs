@@ -1,6 +1,8 @@
 //! R3000A interpreter with branch and load delay slots.
 use crate::Machine;
 
+/// Return address that ends a call made from outside the guest.
+pub(crate) const STOP: u32 = 0x1fbf_fff0;
 impl Machine {
     #[inline] fn set(&mut self, i: u32, v: u32) { self.r[i as usize] = v; self.r[0] = 0; self.wr = i; }
 
@@ -54,7 +56,6 @@ impl Machine {
     }
     /// Call guest code from the host and run it to completion.
     pub fn call_guest(&mut self, addr: u32, args: &[u32]) -> u32 {
-        const STOP: u32 = 0x1fbf_fff0;
         let save = (self.pc, self.npc, self.r[31]);
         for (i, a) in args.iter().take(4).enumerate() { self.r[4 + i] = *a; }
         self.r[31] = STOP;
