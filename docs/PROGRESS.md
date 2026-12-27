@@ -56,6 +56,7 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 5. Also play it with `NATIVE=use` and compare pictures.
 6. `python tools/explore.py <seed> <runs> [frames]` plays at random in all campaigns and compares every call. Rare paths hide faults: the test
    whether a target is off screen (80049c04) read the camera's place 4 bytes too early and still matched some 137,000 calls before one differed.
+   Seeds 1 to 40 with 1500 frames (25 minutes): 184.6 million calls, no difference. Seed 31 stops because the original crashes by itself after a jump.
 
 Functions that reach the graphics library are compared with the library replaced by a recorder (`LIBRARY` and `imitate` in
 crates/verify/src/lib.rs): the order of calls, their arguments, and the full contents of every drawing list and uploaded
@@ -127,8 +128,7 @@ the harness's return address, and the unused word after a message table's end ma
   must use the library's own places for such things, or native play from a saved state waits for calls that never come.
 - console.rs has the library functions that only compute (angles, texture page numbers, usual drawing settings). GsGetTimInfo (8006078c) is
   translated but no compared stretch reached it.
-- Count on 2026-12-27: 1102 of 1324 game functions compared and equal (83.9 % of the bytes), 47 only checked by playing, 102 replaced,
-  73 small ones not reached by any test (all translated; progress.py lists all as "still original").
+- Count on 2026-12-27: run tools/progress.py; what it lists as "still original" is translated but not reached by any test.
 - While a long function runs again with interrupts, what interrupts call is now compared too; before, it was silently left out.
 - Functions in docs/replaced.txt have no counterpart: native code does their work in another way (disc access, film streaming, speech
   clips, credits music, memory card). The ones that act on the machine directly are listed as `DIRECT` in crates/strike/src/tables.rs and run

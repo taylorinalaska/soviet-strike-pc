@@ -19,7 +19,7 @@ import subprocess, sys
 unused = {int(l.split()[0], 16) for l in subprocess.run([sys.executable, '-I', f'{r}/tools/unused.py'], capture_output=True, text=True).stdout.splitlines()}
 print('left out because nothing uses them: %d functions, %d bytes' % (sum(q[1] in unused for q in f), sum(v for q, v in f.items() if q[1] in unused)))
 f = {q: v for q, v in f.items() if q[1] not in unused}
-done = {int(l, 16) for l in open(f'{r}/docs/checked.txt') if l.strip()} # written by tools/check.sh
+done = {int(l, 16) for n in ('checked', 'explored') for l in open(f'{r}/docs/{n}.txt') if l.strip()} # written by tools/check.sh and explore.py
 for k in ('exe', 'game', 'fend'): print(k, 'functions', sum(1 for q in f if q[0] == k), 'bytes', sum(v for q, v in f.items() if q[0] == k))
 # The front end's overlay functions are listed without the top bit.
 d = [q for q in f if (q[1] & 0x1fffffff if q[0] == 'fend' and q[1] >= 0x80097f44 else q[1]) in done]
