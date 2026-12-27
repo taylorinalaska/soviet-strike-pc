@@ -13,6 +13,9 @@ impl Machine {
             self.interrupt();
         }
         let pc = self.pc;
+        // The original steers by a heading it never set when a vehicle has nothing to turn to (0x8004a044).
+        // While comparing it gets the value it had whenever seen, so that the result is defined.
+        if pc == 0x8004_a080 && self.journal.is_some() { let sp = self.r[29]; self.write32(sp + 0x20, 0); }
         let ph = pc & 0x1fff_ffff;
         if ph < 0x100 && matches!(ph, 0xa0 | 0xb0 | 0xc0) { self.commit_load(); self.bios_call(ph); return; }
         if ph >= 0x80_0000 || pc & 3 != 0 { self.fail(format!("bad pc {pc:08x} ra {:08x}", self.r[31])); return; }

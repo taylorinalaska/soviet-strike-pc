@@ -200,3 +200,7 @@ pub fn prepare_face(w: &mut impl Host, f: u32, textures: u32) -> u32 {
     w.w32(f + 4, m);
     0
 }
+/// Third layer of a block by its number, 16 to a row. (0x80044f38)
+pub fn layer_two(w: &mut impl Host, n: i32) -> u32 { match crate::land::map_layer(w, 2, n % 16 * 0x200, n / 16 << 9) { 0 => 0, p => p + 12 } }
+/// (0x800444b4)
+pub fn set_reader(w: &mut impl Host, v: u32) { w.w32(0x8007_e54c, v); }

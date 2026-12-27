@@ -134,3 +134,7 @@ pub fn explode_on(w: &mut impl Host, o: u32, target: u32, scale: u32, look: u32,
     effect::start(w, 0x8008_8b44, 0, scale as i32, look, 0, 0, 0x14, sound, 0, 0, 0);
     0
 }
+/// Kinds of shot with larger explosions. (0x8003f134)
+pub fn hit_large(w: &mut impl Host, o: u32, _: u32, target: u32) { explode_on(w, o, target, 0x2_0000, 10, 13); }
+/// (0x8003f164)
+pub fn hit_medium(w: &mut impl Host, o: u32, _: u32, target: u32) { explode_on(w, o, target, 0x1_8000, 10, 13); }

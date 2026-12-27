@@ -353,3 +353,39 @@ pub fn set_up(w: &mut impl Host, m: u32, shape: u32) {
 }
 /// No rotation and no movement. (0x80018d84)
 pub fn unit(w: &mut impl Host, m: u32) { matrix::identity(w, m); w.set_vec(m + 0x24, [0; 3]); }
+
+/// Use a rotation and a centre already in view. (0x80015330)
+pub fn set_view(w: &mut impl Host, m: u32, centre: u32) { matrix::copy(w, m, VIEW); let c = w.vec(centre); w.set_vec(0x8007_e7e0, c); }
+/// Project the four corners of a loose face. (0x80016868)
+pub fn project_piece(w: &mut impl Host, _: u32, corners: u32) -> bool {
+    let (f, s, c) = (scratch(w, 4), scratch(w, 0x40), scratch(w, 0x30));
+    for (p, v) in [(FLAGS, f), (SCREEN, s), (0x8007_e24c, c)] { w.w32(p, v); }
+    let v = w.vec(0x8007_e7e0);
+    w.set_vec(c, v);
+    matrix::project_points(w, VIEW, corners, s, f, 4)
+}
+/// Draw one face of a model on its own, placed by a matrix. (0x80016a38)
+pub fn draw_loose(w: &mut impl Host, model: u32, m: u32, corners: u32, face: u32) -> bool {
+    scratch_reset(w);
+    to_view(w, m, VIEW);
+    let c = w.vec(VIEW + 0x24);
+    w.set_vec(0x8007_e7e0, c);
+    let (eye, p) = (w.vec(crate::land::EYE), w.vec(m + 0x24));
+    matrix::use_inverse(w, m, 0, 8);
+    let v = matrix::transform(w, [0, 1, 2].map(|k| eye[k].wrapping_sub(p[k])));
+    w.set_vec(EYE_DIR, v);
+    matrix::normalize(w, EYE_DIR);
+    let sun = w.vec(0x8009_3004);
+    let v = matrix::transform(w, sun);
+    w.set_vec(0x8007_e7f8, v);
+    let seen = project_piece(w, m, corners);
+    for (p, v) in [(0x8007_e264, 0xff_ffff), (0x8007_e26c, 0), (0x8007_e268, 0), (0x8007_e274, 0)] { w.w32(p, v); }
+    if seen {
+        let f = w.r32(model + 0x30) + face * 8;
+        let material = w.r32(model + 0x34) + w.u8(f + 6) * 16 + 4;
+        let normal = w.r32(model + 0x2c) + w.u8(f + 7) * 8 + 4;
+        load_textures(w, model);
+        draw_piece(w, m, material, normal);
+    }
+    seen
+}

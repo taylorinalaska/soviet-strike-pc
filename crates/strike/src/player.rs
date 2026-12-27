@@ -184,3 +184,183 @@ pub fn look_at(w: &mut impl Host, o: u32) -> u32 {
     w.w32(0x8008_377c, o);
     0
 }
+
+const LOAD_BITS: u32 = 0x8008_378c;
+const ARMOUR: u32 = 0x8008_3680;
+const FUEL: u32 = 0x8008_3786;
+const TANK: u32 = 0x8008_3784;
+const TICKS: u32 = 0x8007_e694;
+const PASSENGERS: u32 = 0x8008_3728;
+const PASSENGER_COUNT: u32 = 0x8008_3744;
+
+/// Reverse the winch, or finish with it. (0x8002f308)
+pub fn turn_winch(w: &mut impl Host) {
+    let s = w.r32(STATE);
+    let time = 0x8007_e09c + (w.r32(LOAD_BITS) >> 4 & 4);
+    let t = match s & 7 {
+        1 => { w.w32(STATE, s & !7); return; }
+        3 => { w.w32(STATE, s & !7 | 4); return; }
+        2 => { let m = w.r32(0x8008_36b0); w.r32(time).wrapping_mul((w.r32(m + 0x40) & 0x7f_ffff) >> 14) >> 8 }
+        7 => w.r32(time) >> 1,
+        _ => return,
+    };
+    w.w32(STATE, s & !7 | 5);
+    let now = w.r32(TICKS);
+    w.w32(0x8008_3750, now.wrapping_add(t));
+}
+/// (0x8002c6fc)
+pub fn speed(w: &mut impl Host, _: u32, _: u32, out: u32) -> u32 { let v = [w.i32(ME + 0x60), 0, w.i32(ME + 0x64)]; w.set_vec(out, v); 0 }
+/// Whether the landing place is right below. (0x80031384)
+pub fn over_pad(w: &mut impl Host) -> bool {
+    let p = w.r32(0x8008_377c);
+    p != 0 && { let (a, b) = (w.vec(p + 0x2c), w.vec(ME + 0x2c)); crate::motion::rough(a, b) < 0xe000 }
+}
+/// The hanging load hits something: the helicopter is thrown back. (0x80031990)
+pub fn load_hits(w: &mut impl Host, o: u32, _: u32, other: u32) -> u32 {
+    let (c, id) = (w.r32(o + 0x1c), w.r32(o + 0x20));
+    let me = w.r32(0x8007_e170);
+    if c == id || c != w.r32(me + 0x20) { return 0; }
+    w.call(SOUND, &[0x14, 8, 10, 0]);
+    let (p, q) = (w.vec(ME + 0x2c), w.vec(other + 0x2c));
+    let r = w.push(0x30);
+    let v = r + 0x18;
+    w.set(v, p[0].wrapping_sub(q[0]));
+    w.set(v + 4, p[2].wrapping_sub(q[2]));
+    crate::view::set_length(w, 0x2_0000, v);
+    let (x, z) = (w.i32(v), w.i32(v + 4));
+    w.pop(0x30);
+    let yaw = w.i32(ME + 0x38).wrapping_sub(0x200_0000) & 0xfff_ffff;
+    for (k, v) in [x.wrapping_add(p[0]), z.wrapping_add(p[2]), yaw, 0, 0].into_iter().enumerate() { w.set(0x8008_370c + k as u32 * 4, v); }
+    w.bits(STATE, 0, 0x8000);
+    w.bits(LOAD_BITS, 0, 0x80_0000);
+    let harm = w.r32(o + 0xa8);
+    crate::vehicle::damage(w, other, id, harm);
+    0
+}
+/// Fly by itself to a place and heading. (0x8002d440)
+pub fn fly_to_place(w: &mut impl Host, steps: i32) {
+    use crate::motion::{move_towards, turn_towards};
+    if w.r32(STATE) & 0x8000 == 0 { return; }
+    let goal = [0u32, 1, 2, 3, 4].map(|k| w.r32(0x8008_370c + k * 4));
+    let at = [0x2c, 0x34, 0x38, 0x3c, 0x40].map(|k| ME + k);
+    for k in 0..2 { move_towards(w, goal[k] as i32, at[k], 32, 0xccc, 0x1000_0000, steps); }
+    let (share, least) = if w.r32(LOAD_BITS) & 0x80_0000 == 0 { (30, 0xc000) } else { (10, 0x4_0000) };
+    turn_towards(w, goal[2], at[2], share, least, 0x1000_0000, steps);
+    for k in 3..5 { turn_towards(w, goal[k], at[k], 10, 0x4_0000, 0x1000_0000, steps); }
+    if (0..5).all(|k| w.r32(at[k]) == goal[k]) { w.set_vec(ME + 0x60, [0; 3]); w.bits(STATE, 0x8000, 0); }
+}
+/// Smoke and flames from both engines, more often the less armour is left. (0x8002c104)
+pub fn damage_smoke(w: &mut impl Host) {
+    use crate::{effect, list, matrix, object};
+    for (k, next) in [(7, 0x8008_3768), (8, 0x8008_376c)] {
+        if w.r32(next) > w.r32(TICKS) { continue; }
+        let r = w.push(0xb0);
+        let (from, down, at, way) = (r + 0x38, r + 0x44, r + 0x50, r + 0x5c);
+        object::attach_point_3(w, ME, k, from, 0, 0);
+        w.set_vec(down, [0, -0x800, 0]);
+        let m = w.r32(ME + 0x58) + 4;
+        matrix::transform_point(w, m, from, at);
+        matrix::rotate_point(w, m, down, way);
+        let armour = w.i16(ARMOUR);
+        let flame = list::random(w) % 100 < ((0x96 - armour) / 15 + 5) as u32;
+        let (scale, look, sound, number) = if flame { (0x3333, 11, 0x14, 13) } else { (0xcccc, 0, 0, 0) };
+        effect::start(w, at, way, scale, look, 30, 0, sound, number, 0, 0, 0);
+        w.pop(0xb0);
+        let v = list::random(w);
+        let armour = w.i16(ARMOUR);
+        let wait = if k == 7 { v % (armour.max(5) / 5) as u32 } else if armour > 4 { v % (armour / 5) as u32 } else { 0 };
+        let now = w.r32(TICKS);
+        w.w32(next, now.wrapping_add(wait + 10));
+    }
+}
+/// Take a passenger on board. (0x80031550)
+pub fn board(w: &mut impl Host, o: u32) {
+    let n = w.r32(PASSENGER_COUNT);
+    if n < 7 { w.w32(PASSENGER_COUNT, n + 1); w.w32(PASSENGERS + n * 4, o); count_passengers(w); }
+}
+/// (0x8003159c)
+pub fn leave_board(w: &mut impl Host, o: u32) {
+    let n = w.r32(PASSENGER_COUNT);
+    let Some(k) = (0..n).find(|k| w.r32(PASSENGERS + k * 4) == o) else { return };
+    for k in k..n - 1 { let v = w.r32(PASSENGERS + 4 + k * 4); w.w32(PASSENGERS + k * 4, v); }
+    w.w32(PASSENGER_COUNT, n - 1);
+    count_passengers(w);
+}
+/// Seats taken, and what special passengers can do. (0x80031414)
+pub fn count_passengers(w: &mut impl Host) {
+    let mut v = w.r32(LOAD_BITS) & 0xff_f87f;
+    for k in 0..w.r32(PASSENGER_COUNT) {
+        let p = w.r32(PASSENGERS + k * 4);
+        let d = w.r32(p + 0x10);
+        let f = w.r32(d + 0x20);
+        let skill = f >> 25 & 15;
+        let seats = ((v >> 8 & 7) + 1 & 7) << 8;
+        let all = (v >> 24 & 15 | skill) << 24;
+        v = if skill == 0 { v & 0xffff_f8ff | seats | 0x80 } else if f & 0x100_0000 == 0 { v & 0xf0ff_f8ff | all | seats } else { v & 0xff_ffff | all | (v >> 28 | skill) << 28 };
+    }
+    w.w32(LOAD_BITS, v);
+}
+/// The player's helicopter is told something. (0x8002b93c)
+pub fn message(w: &mut impl Host, o: u32, way: u32, m: u32, by: u32) -> u32 {
+    use crate::{list, object, spawn, timer, weapon};
+    const ENDING: u32 = 0x8008_375c;
+    let what = w.u8(m) & 0x7f;
+    let v = w.u16(m + 2);
+    let count = { let d = w.r32(o + 0x10); w.i16(d + 8) as u32 };
+    let mission = w.r32(0x8007_e6ec);
+    match what {
+        8 => {
+            let r = object::usual(w, o, way, m, by);
+            if w.r32(LOAD_BITS) >> 11 & 1 == 0 && w.i16(ARMOUR) < 0x97 { w.call(SAY, &[5, 0xd1]); w.bits(LOAD_BITS, 0, 0x800); }
+            return r;
+        }
+        10 => if w.r32(mission + 12) & 1 == 0 {
+            if w.r32(STATE) & 0x7800 == 0 { w.bits(STATE, 0x7800, 0x800); let t = w.r32(TICKS); w.w32(ENDING, t); }
+        } else {
+            let d = w.r32(ME + 0x10);
+            let (look, part) = (w.r32(d), w.i16(ME + 0x2a));
+            let full = spawn::model_number(w, look, part);
+            w.w16(ARMOUR, full as u16);
+            w.bits(LOAD_BITS, 0x800, 0);
+        },
+        12 => object::retire(w, o),
+        // Fuel; the fourth time ends the mission if it can be lost.
+        15 => {
+            if w.i32(mission + 0x14) > 0 {
+                let s = w.r32(STATE);
+                let n = (s >> 25 & 7) + 1 & 7;
+                w.w32(STATE, s & 0xf1ff_ffff | n << 25);
+                if n == 4 { w.bits(STATE, 0x0e00_7800, 0x800_0800); let t = w.r32(TICKS); w.w32(ENDING, t.wrapping_add(300)); w.w8(mission, 0); }
+            }
+            let (fuel, tank) = (w.u16(FUEL), w.u16(TANK));
+            let sum = fuel + v * 0x100;
+            let fuel = if tank < sum { tank } else { sum } as u16;
+            w.w16(FUEL, fuel);
+            w.w16(0x8008_378a, if fuel < 0xe00 { 0 } else { 0xe00 });
+        }
+        16 => { let n = w.r8(mission) as i8; if n < 0x7f { w.w8(mission, (n + 1) as u8); } }
+        17 | 19 => {
+            let p = list::by_id(w, v * 0x2000 + 0xc00);
+            if p != 0 {
+                if what == 17 { object::retire(w, p); board(w, p); w.bits(p + 0x14, 0, 0x4_0000); } else { leave_board(w, p); w.bits(p + 0x14, 0x4_0000, 0); }
+            }
+        }
+        30 => {
+            let k = w.u8(m + 1);
+            if w.r32(0x8008_3794) & 8 != 0 && k == 0xfe {
+                w.w16(TANK, 0xc800);
+                let f = w.r16(FUEL).wrapping_add(0x6400);
+                w.w16(FUEL, f.min(0xc800));
+                w.bits(LOAD_BITS, 0, 0x20);
+            }
+            let guns = w.r32(0x8008_3724);
+            weapon::refill_matching(w, guns, k, v as i16 as u32);
+        }
+        0x2c => { let (guns, how) = (w.r32(0x8008_3724), w.u8(m + 1)); weapon::exchange(w, guns, v & 0xff, v >> 8, how); }
+        0x3e => w.bits(LOAD_BITS, 0, 0x40),
+        _ => { if what == 22 { w.bits(LOAD_BITS, 0x800, 0); } return object::usual(w, o, way, m, by); }
+    }
+    let d = w.r32(o + 0x10);
+    if count != 0 && w.r32(d + 4) >> (what & 31) & 1 != 0 { let (id, first) = (w.r32(o + 0x20), w.u16(d + 10)); timer::run_events(w, by, id, first, count, what); }
+    0
+}

@@ -191,3 +191,49 @@ pub fn project_sizes(w: &mut impl Host, screen: u32, sizes: u32, out: u32, n: u3
         w.set(out + k * 4, crate::math::div(h.wrapping_mul(r), z));
     }
 }
+
+/// Add a vector times a scale to a point, with little precision. (0x8001a714)
+pub fn move_along(w: &mut impl Host, from: u32, by: u32, scale: i32, out: u32) {
+    for k in [0, 4, 8] { let v = w.i32(from + k).wrapping_add((w.i32(by + k) >> 2).wrapping_mul(scale >> 2) >> 12); w.set(out + k, v); }
+}
+fn rough(v: V3) -> i32 { let mut v = v.map(i32::wrapping_abs); v.sort(); v[2].wrapping_add(v[0].wrapping_add(v[1]) >> 2) }
+/// Rough distance between two points. (0x8001a784)
+pub fn rough_distance(w: &mut impl Host, a: u32, b: u32) -> i32 { let (a, b) = (w.vec(a), w.vec(b)); rough([0, 1, 2].map(|k| a[k].wrapping_sub(b[k]))) }
+/// (0x8001a97c)
+pub fn rough_length(w: &mut impl Host, v: u32) -> i32 { let v = w.vec(v); rough(v) }
+/// Shift a vector until its length is between a half and one. Returns the rough length. (0x8001a9f4)
+pub fn rough_normalize(w: &mut impl Host, p: u32) -> i32 {
+    let n = rough_length(w, p);
+    let top = 31 - if n < 0 { n.leading_ones() } else { n.leading_zeros() } as i32;
+    if top < 0 { return n; }
+    let v = w.vec(p);
+    w.set_vec(p, v.map(|c| if top < 16 { c << (15 - top) } else { c >> (top - 15) }));
+    n
+}
+/// Distance between two points on a plane. (0x8001b17c)
+pub fn flat_distance(w: &mut impl Host, a: u32, b: u32) -> u32 {
+    use crate::math;
+    let mut square = |k: u32| { let d = w.i32(b + k).wrapping_sub(w.i32(a + k)); math::mul(d, d) as u32 };
+    let n = square(0).wrapping_add(square(4));
+    math::sqrt(n)
+}
+/// Turn a vector by yaw, pitch and roll. (0x8003d450)
+pub fn turn_vector(w: &mut impl Host, v: u32, a: u32) {
+    let (a, mut p) = (w.vec(a), w.vec(v));
+    let t = w.tables();
+    (p[2], p[0]) = t.rotate((a[0].wrapping_neg() >> 16) as u32, p[2], p[0]);
+    (p[1], p[2]) = t.rotate((a[1] >> 16) as u32, p[1], p[2]);
+    if a[2] != 0 { (p[0], p[1]) = t.rotate((a[2] >> 16) as u32, p[0], p[1]); }
+    w.set_vec(v, p);
+}
+/// Rough flat distance of a point from another, as seen along some angles. (0x8003d39c)
+pub fn turned_distance(w: &mut impl Host, angles: u32, from: u32, to: u32) -> i32 {
+    let (a, b) = (w.vec(from), w.vec(to));
+    let r = w.push(0x28);
+    w.set_vec(r + 0x10, [0, 1, 2].map(|k| b[k].wrapping_sub(a[k])));
+    turn_vector(w, r + 0x10, angles);
+    let v = w.vec(r + 0x10);
+    w.pop(0x28);
+    let (x, y) = (v[0].wrapping_abs(), v[1].wrapping_abs());
+    x.wrapping_add(y).wrapping_sub(x.min(y) >> 1)
+}

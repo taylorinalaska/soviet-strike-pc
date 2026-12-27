@@ -637,3 +637,177 @@ pub fn protect(w: &mut impl Host, o: u32, on: u32) -> u32 {
 }
 /// Whether a kind can be a target. (0x8002473c)
 pub fn may_be_hit(w: &mut impl Host, o: u32) -> bool { kind_flags(w, o) & 1 == 0 }
+/// Whether an object is inside the space a sight covers. (0x80024758)
+pub fn in_sight_box(w: &mut impl Host, o: u32, space: u32) -> bool {
+    let r = w.push(0x30);
+    method(w, o, 0x5c, r + 0x10, 0);
+    let p = w.r32(r + 0x10);
+    w.pop(0x30);
+    let d = matrix::turned_distance(w, space + 0x18, space, p);
+    let reach = w.i32(space + 0x24);
+    let hit = d.wrapping_sub(reach) < size(w, o, 1);
+    if hit { w.w32(space + 0x28, 0); }
+    hit
+}
+/// (0x80024340)
+pub fn always(_: &mut impl Host) -> u32 { 1 }
+/// (0x8004bcf8, 0x8001fe8c)
+pub fn idle(_: &mut impl Host) {}
+/// Speed of something that does not move. (0x8003ca7c)
+pub fn no_speed(w: &mut impl Host, _: u32, _: u32, out: u32) -> u32 { w.set_vec(out, [0; 3]); 0 }
+/// Repair: 0 is completely, above that by an amount, below to an amount. (0x8003bb04)
+pub fn repair(w: &mut impl Host, o: u32, n: i32) {
+    let d = w.r32(o + DATA);
+    let (look, part) = (w.r32(d), w.i16(o + NUMBER));
+    let full = (crate::spawn::model_number(w, look, part) & 0xffff) as i32;
+    let v = match n { 0 => full, 1.. => (w.i16(o + 0x28) + n).min(full), _ => n.wrapping_neg().min(0x7fff) };
+    w.w16(o + 0x28, v as u16);
+}
+/// Object with a number in the level file.
+fn numbered(w: &mut impl Host, n: u32) -> u32 { list::by_id(w, n * 0x2000 + 0xc00) }
+/// What an object does when told something; kinds handle their own messages first. (0x8003bb90)
+pub fn message(w: &mut impl Host, o: u32, _: u32, m: u32, by: u32) -> u32 {
+    use crate::{action, effect, person, sequence, spawn, timer, vehicle, wreck};
+    const EXPLOSION: u32 = 0x8008_3f90;
+    const IN_PLAY: u32 = 0x20_0000;
+    const DEAD: u32 = 0x10_0000;
+    let d = w.r32(o + DATA);
+    if d == 0 { return 0xffff_fc1e; }
+    let what = w.u8(m) & 0x7f;
+    let (first, count, occasions) = (w.u16(d + 10), w.i16(d + 8) as u32, w.r32(d + 4));
+    let id = w.r32(o + ID);
+    let events = |w: &mut _| if count != 0 && occasions >> (what & 31) & 1 != 0 { timer::run_events(w, by, id, first, count, what); };
+    let whole = |w: &mut _| Host::r32(w, o + CARRIER) == Host::r32(w, o + ID);
+    let parts = |w: &mut _, clear: u32, set: u32| { let mut p = o; while p != 0 { Host::bits(w, p + FLAGS, clear, set); p = Host::r32(w, p + PART); } };
+    let act = |w: &mut _, by: u32, code: u8| {
+        let r = Host::push(w, 0x68);
+        let e = r + 0x20;
+        Host::w32(w, e, code as u32);
+        Host::w32(w, e + 4, id);
+        action::act(w, by, id, e);
+        Host::pop(w, 0x68);
+    };
+    let amount = w.i16(m + 2);
+    let mut report = false;
+    match what {
+        2 => report = amount == 0,
+        0x11 | 0x13 => report = true,
+        // Enter play.
+        7 => if w.r32(o + FLAGS) & IN_PLAY == 0 {
+            parts(w, 0, IN_PLAY);
+            report = w.r32(o + FLAGS) & 0x2_0000 == 0;
+            w.bits(o + FLAGS, 0, 0x2_0000);
+            spawn::enter(w, o);
+            let t = w.r32(CLOCK);
+            w.w32(o + TIME, t);
+        },
+        // Damage.
+        8 => {
+            let was = w.i16(o + 0x28);
+            if was < 0x7fff {
+                w.w16(o + 0x28, (was - (amount & 0xffff)) as u16);
+                let f = w.r32(o + FLAGS);
+                let first_time = f & 0x400_0000 == 0;
+                let now = w.i16(o + 0x28);
+                let levels = |w: &mut _| if count != 0 && occasions & 0x20 != 0 { let now = Host::i16(w, o + 0x28); timer::run_events_at(w, now, was, 2, id, first, count); };
+                if now < 1 && f & DEAD == 0 {
+                    w.bits(o + FLAGS, 0, 0x400_0000);
+                    if first_time { events(w); }
+                    levels(w);
+                    act(w, by, 10);
+                } else {
+                    levels(w);
+                    if first_time { report = true; w.bits(o + FLAGS, 0, 0x400_0000); }
+                }
+            }
+            if !whole(w) && w.r32(o + FLAGS) & 8 != 0 {
+                let c = w.r32(o + CARRIER);
+                let c = list::by_id(w, c);
+                if c != 0 { vehicle::damage(w, c, by, amount as u32 & 0xffff); }
+            }
+        }
+        // Leave play.
+        9 => if w.r32(o + FLAGS) & IN_PLAY != 0 { parts(w, IN_PLAY, 0); report = true; retire(w, o); },
+        // Destroyed.
+        10 => if w.r32(o + FLAGS) & DEAD == 0 {
+            if whole(w) { parts(w, 0, 0x4410_0000); } else { w.bits(o + FLAGS, 0, 0x4410_0000); }
+            if whole(w) { events(w); } else if count != 0 && w.r32(o + FLAGS) & 0x2000 == 0 && occasions & 0x4_0000 != 0 {
+                let (k, c) = (w.i16(o + NUMBER), w.r32(o + CARRIER));
+                timer::run_events_at(w, k, k, 3, c, first, count);
+            }
+            let part = if whole(w) || w.r32(o + FLAGS) & 0x2000 != 0 { -1 } else { w.i16(o + NUMBER) };
+            let look = w.r32(o + DATA);
+            let k = person::last_sequence(w, look, part) & 0xff;
+            if k != 0 { sequence::begin(w, id, o + POS, 0, 0, k - 1); } else {
+                let mut pieces = true;
+                if w.r32(o + FLAGS) & 1 == 0 {
+                    let r = w.push(0x68);
+                    method(w, o, 0x5c, r + 0x28, 0);
+                    let at = w.r32(r + 0x28);
+                    w.pop(0x68);
+                    let place = |w: &mut _| { let p = Host::vec(w, at); [p[0], land::height(w, p[0], p[2]).wrapping_add(1), p[2]] };
+                    let p = place(w);
+                    let scale = (size(w, o, 1) << 1).min(0x1_8000);
+                    wreck::describe(w, EXPLOSION, if amount == 1 { 7 } else { 13 }, 5, 0x3c, p, scale, 0);
+                    effect::create(w, EXPLOSION);
+                    pieces = amount == 0;
+                    if pieces {
+                        let p = place(w);
+                        let scale = size(w, o, 1);
+                        wreck::describe(w, EXPLOSION, 10, 9, 0, p, scale, 0x14);
+                        w.w32(EXPLOSION + 0x38, if scale > 0x1_8000 { 11 } else if scale > 0x8000 { 12 } else { 13 });
+                        effect::create(w, EXPLOSION);
+                    }
+                }
+                if pieces && amount == 0 && w.r32(o + FLAGS) & 2 == 0 { wreck::burst(w, o); }
+                act(w, 0, 12);
+            }
+        },
+        // Remove.
+        12 => { report = whole(w); destroy(w, o); }
+        // Start a sequence here.
+        14 => {
+            let at = if whole(w) { o + POS } else { match placed_model(w, o) { 0 => 0, p => p + 0x28 } };
+            if at != 0 { sequence::begin(w, id, at, 0, 0, amount as u32 & 0xffff); }
+        }
+        0x16 => if whole(w) { let mut p = o; while p != 0 { repair(w, p, amount); p = w.r32(p + PART); } } else { repair(w, o, amount) },
+        // Appear near another object.
+        0x1d => {
+            let t = numbered(w, amount as u32 & 0xffff);
+            if t != 0 && w.r32(o + FLAGS) & IN_PLAY == 0 {
+                let (p, k) = (w.vec(t + POS), w.u8(m + 1));
+                let (x, z) = (p[0].wrapping_add(((k & 0xf0) << 24) as i32 >> 14), p[2].wrapping_add((k << 28) as i32 >> 14));
+                w.set(o + POS, x);
+                w.set(o + POS + 8, z);
+                let y = land::height(w, x, z);
+                w.set(o + POS + 4, y);
+                act(w, 0, 7);
+            }
+        }
+        0x3a => { wreck::burst(w, o); }
+        0x3b => if amount == 0 { w.bits(o + FLAGS, 0, 0x4_0000) } else { w.bits(o + FLAGS, 0x4_0000, 0) },
+        0x3d => { let v = amount as u32; let d = w.r32(o + DATA); w.bits(d + 16, 0xf000_0000, (v >> 6 & 12 | v & 3) << 28); }
+        // Become part of another object.
+        0x3f => {
+            let t = numbered(w, amount as u32 & 0xffff);
+            if t != 0 {
+                retire(w, o);
+                spawn::join(w, t, o);
+                w.w32(o + CARRIER, (amount as u32 & 0xffff) * 0x2000 + 0xc00);
+                let k = w.u8(m + 1);
+                w.w16(o + NUMBER, k as u16);
+            }
+        }
+        0x41 => {
+            let t = numbered(w, amount as u32 & 0xffff);
+            if t != 0 {
+                let y = w.i32(t + POS + 4).wrapping_add(w.i8(m + 1) << 12);
+                w.set(o + POS + 4, y);
+                if w.r32(o + FLAGS) & IN_PLAY == 0 { act(w, 0, 7); }
+            }
+        }
+        _ => {}
+    }
+    if report { events(w); }
+    0
+}

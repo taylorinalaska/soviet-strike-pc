@@ -148,6 +148,8 @@ pub fn drive(w: &mut impl Host, o: u32) {
     let mind = o + MIND;
     let r = w.push(0x50);
     let way = r + 0x20;
+    // Unset in the original when there is nothing to turn to, which happens to jets; it was always 0 when seen.
+    w.w32(way, 0);
     w.bits(o + FLAGS, FREE, 0);
     w.call(0x8002_40d4, &[o, mind]);
     w.call(0x8002_404c, &[o, mind]);
@@ -253,4 +255,49 @@ pub fn meet(w: &mut impl Host, o: u32, how: u32, other: u32) -> u32 {
     let stop = w.r32(o + FLAGS) & FREE != 0 || !fixed || hostile(w, o, other) && w.r32(o + 0xc4) != 0;
     if stop && w.i32(o + SIZE + 4) < w.i32(other + SIZE + 4) << 1 { halt(w, o); }
     0
+}
+/// Keep turning rate and lean while moving: `share` of the turn since the last tick.
+fn lean(w: &mut impl Host, o: u32, was: i32, share: i32) {
+    let dt = elapsed(w, o);
+    let turn = (w.i32(o + ANGLE).wrapping_sub(was).wrapping_add(0x800_0000) & TURN).wrapping_sub(0x800_0000);
+    w.set(o + ANGLE + 8, turn.wrapping_mul(share).wrapping_div(dt) & TURN);
+}
+/// A boat: stays on water, rocks, and leans into turns. (0x8004a67c)
+pub fn boat_think(w: &mut impl Host, o: u32) -> u32 {
+    let r = if w.r32(0x8007_e718) & 1 == 0 { w.call(0x8004_9c04, &[o]) } else {
+        let was = w.i32(o + ANGLE);
+        let p = w.vec(o + POS);
+        let level = w.call(0x8009_9f38, &[p[0] as u32, p[2] as u32]) as i32;
+        let afloat = level == w.i32(0x8009_c394) || level == 13;
+        if !afloat {
+            let dt = elapsed(w, o);
+            back_off(w, o, o + DRIVE, dt);
+            w.set_vec(o + DRIVE, [0; 3]);
+            set16(w, o + 0xd0, 0, 0x40);
+            think_again(w, o + MIND);
+        }
+        w.call(0x8004_a044, &[o]);
+        w.call(0x8004_9f14, &[o]);
+        if afloat {
+            lean(w, o, was, 8);
+            let t = w.i32(CLOCK) & 0xff;
+            w.set(o + POS + 4, level + if t < 0x80 { t } else { 0x100 - t } * 64);
+            w.w32(o + ANGLE + 4, 0);
+        }
+        0
+    };
+    w.call(0x8004_98a0, &[o, 0, 0, 0]);
+    r
+}
+/// A jet: leans into turns once it is off the ground. (0x8004a814)
+pub fn jet_think(w: &mut impl Host, o: u32) -> u32 {
+    let r = if w.r32(0x8007_e718) & 1 == 0 { w.call(0x8004_9c04, &[o]) } else {
+        let was = w.i32(o + ANGLE);
+        w.call(0x8004_a044, &[o]);
+        w.call(0x8004_9f14, &[o]);
+        if land::clearance(w, o + POS) < 0x4001 { w.bits(o + FLAGS, 0x400, 0); } else { lean(w, o, was, 16); w.bits(o + FLAGS, 0, 0x400); }
+        0
+    };
+    w.call(0x8004_98a0, &[o, 0, 0, 0]);
+    r
 }

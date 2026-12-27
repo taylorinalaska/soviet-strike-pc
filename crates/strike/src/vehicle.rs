@@ -285,3 +285,92 @@ pub fn message(w: &mut impl Host, o: u32, way: u32, m: u32, by: u32) -> u32 {
 }
 /// (0x8002402c)
 pub fn set_aim(w: &mut impl Host, k: u32, out: u32) { let v = w.r32(0x8007_511c + k * 4); w.w32(out, v); }
+/// Sort objects and what goes with them by depth. (0x80049690)
+pub fn sort_by_depth(w: &mut impl Host, t: u32, with: u32, n: i32) {
+    let mut gap = 1;
+    while gap <= n { gap = gap * 3 + 1; }
+    while gap > 2 {
+        gap /= 3;
+        for i in gap..n {
+            let at = |k: i32| k as u32 * 4;
+            let (o, v) = (w.r32(t + at(i)), w.r32(with + at(i)));
+            let d = w.i32(o + 0x50);
+            let mut j = i - gap;
+            while j >= 0 {
+                let p = w.r32(t + at(j));
+                if w.i32(p + 0x50) <= d { break; }
+                let q = w.r32(with + at(j));
+                w.w32(t + at(j + gap), p);
+                w.w32(with + at(j + gap), q);
+                j -= gap;
+            }
+            if j != i - gap { w.w32(t + at(j + gap), o); w.w32(with + at(j + gap), v); }
+        }
+    }
+}
+/// (0x800498e4)
+pub fn remove(w: &mut impl Host, o: u32) -> u32 { route::quit(w, o) }
+/// A turret meets something: its vehicle does. (0x80045c38)
+pub fn turret_meet(w: &mut impl Host, o: u32, way: u32, other: u32, b: u32) -> u32 {
+    if object::kind_flags(w, other) & 1 != 0 { w.bits(o + FLAGS, 0, 0x100); }
+    let id = w.r32(o + CARRIER);
+    if id != w.r32(o + ID) {
+        let c = list::by_id(w, id);
+        if object::kind_flags(w, c) & 6 != 0 { object::method(w, c, way + 0x2c, other, b); }
+    }
+    0
+}
+/// (0x80045618)
+pub fn turret_remove(_: &mut impl Host, _: u32) -> u32 { 0 }
+/// A turret is told something. (0x8004565c)
+pub fn turret_message(w: &mut impl Host, o: u32, way: u32, m: u32, by: u32) -> u32 {
+    use crate::weapon;
+    let guns = w.r32(o + 0x64);
+    match w.r8(m) & 0x7f {
+        0x1e => { let (k, n) = (w.u8(m + 1), w.i16(m + 2) as u32); weapon::refill_matching(w, guns, k, n); 0 }
+        0x2c => { let (v, how) = (w.u16(m + 2), w.u8(m + 1)); weapon::exchange(w, guns, v & 0xff, v >> 8, how); 0 }
+        _ => object::usual(w, o, way, m, by),
+    }
+}
+/// Dark patches under a model, where the sun puts them on the ground. (0x800429e4)
+pub fn ground_shadow(w: &mut impl Host, o: u32, m: u32) {
+    use crate::{draw, math, matrix, model};
+    if object::placed_model(w, o) == 0 { return; }
+    let shape = if w.i16(o + 0x5c) < 1 { let p = w.r32(o + object::MODEL); w.r32(p) } else { object::refresh_model(w, o) };
+    if w.r32(shape + 0x40) == 0 { return; }
+    let r = w.push(0xf8);
+    let mut k = 0;
+    loop {
+        let boxes = w.r32(shape + 0x40);
+        if k >= w.r32(boxes) { break; }
+        let b = boxes + 4 + k * 24;
+        k += 1;
+        let v = w.r32(0x8007_e128);
+        w.w32(r + 0x18, v);
+        let (c, half) = (w.vec(b), w.vec(b + 12));
+        for (n, (x, z)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
+            let p = r + 0x20 + n as u32 * 8;
+            for (at, v) in [(0, c[0] + x * half[0]), (2, 0), (4, c[2] + z * half[2])] { w.w16(p + at, (v >> 8) as u16); }
+        }
+        matrix::copy(w, m + 4, r + 0x60);
+        let sun = w.vec(0x8009_3004);
+        w.add(r + 0x84, -math::mul(sun[0], 0x1000));
+        w.add(r + 0x8c, -math::mul(sun[2], 0x1000));
+        let id = w.r32(o + CARRIER);
+        let whole = list::by_id(w, id);
+        let whole = w.r32(whole + object::MODEL);
+        let y = w.r32(whole + 0x2c);
+        w.w32(r + 0x88, y);
+        model::to_view(w, r + 0x60, r + 0x90);
+        matrix::project_points(w, r + 0x90, r + 0x20, r + 0x40, r + 0x18, 4);
+        let p = draw::slot(w);
+        w.call(0x8005_e27c, &[p, 0, 0, 0, 0]);
+        draw::done(w);
+        let p = draw::slot(w);
+        w.w8(p + 3, 5);
+        w.w32(p + 4, 0x2a00_0000);
+        for (n, c) in [0, 1, 3, 2].into_iter().enumerate() { let v = w.r32(r + 0x40 + c * 8); w.w32(p + 8 + n as u32 * 4, v); }
+        draw::done(w);
+    }
+    w.pop(0xf8);
+}

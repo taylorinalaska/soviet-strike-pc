@@ -26,7 +26,9 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 - Headless: `target/release/run.exe . <last frame> <screenshot every> <out dir> "<frame>:<hex buttons>,..."`
   with env `LOAD=`, `SAVE=`, `TRACE=1`, `CDLOG=1`, `NATIVE=check|use` (check = compare every call with the original)
 - Button bits: 0 select, 3 start, 4 up, 5 right, 6 down, 7 left, 8 L2, 9 R2, 10 L1, 11 R1, 12 triangle, 13 circle, 14 cross, 15 square
-- States in `states/`: title.st (frame 2850), m1_start.st (4250, on the pad), m1_fly.st (6000, flying). Remake them if a machine struct changes.
+- States in `states/`: title.st (frame 2850), m1_start.st (4250, on the pad), m1_fly.st (6000, flying),
+  m2_fly.st to m5_fly.st (5600, taking off in missions 2 to 5; `bash tools/make_states.sh` makes them by changing the mission number
+  at 80074e61 while the briefing plays). Remake them if a machine struct changes.
 - Read original code: `python -I tools/fn.py game|fend <address>...` (names from docs/symbols.tsv and decomp/symbols_psyq.tsv)
 - Pick what to port next: `python -I tools/coverage.py game shots/tg/trace.tsv`. Count what is done: `python -I tools/progress.py`
 - Format tests: `cargo test --release -p strike -- --include-ignored`
@@ -34,8 +36,8 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 ## Porting a function
 1. Write it in `crates/strike` as plain Rust, with the original address in its doc comment.
 2. Add a table line in `crates/verify/src/lib.rs` (address, module::function(argument numbers), is the result checked) and a name in docs/symbols.tsv.
-3. Run `bash tools/check.sh` (about a minute and a half). It plays ten stretches (start, flying, fighting, crash, last life, crate pickup,
-   people pickup and landing, two raids, title) and compares every call. Done means compared and never different; it writes docs/checked.txt.
+3. Run `bash tools/check.sh` (about six minutes). It plays 18 stretches (mission 1: start, flying, fighting, crash, last life, crate pickup,
+   people pickup and landing, two raids; title; missions 2 to 5: a raid and a pickup each) and compares every call. Done means compared and never different; it writes docs/checked.txt.
 4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
 5. Also play it with `NATIVE=use` and compare pictures.
@@ -49,7 +51,7 @@ the harness's return address, and the unused word after a message table's end ma
 
 ## Status
 - [x] Disc extraction, overlay addresses, full decompile, SDK function names
-- [x] Reference machine: intro, menus and mission 1 run and are playable. Missions 2 to 5, saving, and the ending are not tested.
+- [x] Reference machine: intro, menus and mission 1 run and are playable. Missions 2 to 5 start and can be flown. Saving, finishing a mission and the ending are not tested.
 - [x] Save states (exact replay), comparison harness, playable window
 - [~] File formats: containers read for all 88 tagged and .RES files (crates/strike/src/data.rs, docs/FORMATS.md). Contents mostly not decoded.
 - [~] Native rewrite: run tools/progress.py
@@ -63,16 +65,18 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Of the mission game's code that ran
-  in the tests, 33 functions (10,896 bytes) are left: disc reading (8001c054 to 8001e070), the frame flip (80011a40), waits
-  for the video decoder, speech and its captions (80022b1c to 80023e10, 80037ef0, 80038000, 80042414, 8004effc to 8004f170),
-  and 8003bb90 and 8002b93c. Most of these are tied to the console and will be replaced, not translated.
-- The rest of the mission code did not run in the tests. Reaching missions 2 to 5 comes first, then the front end.
+- List what ran and is not ported: run the stretches of tools/check.sh with `TRACE=1`, add up their trace.tsv files, and give the
+  sum to tools/coverage.py. Left in the mission game among what ran: disc reading (8001c054 to 8001e070), the frame flip
+  (80011a40), waits for the video decoder, speech and captions (80022b1c to 80023e10, 80037ef0, 80038000, 80042414), sound
+  bank loading (8004ee7c to 8004f448), 80051368, 80042618. Most are tied to the console and will be replaced, not translated.
+- Then the front end, and mission code that no stretch reaches yet (finishing a mission, events that change routes and weapons).
+- 37 native functions never ran in the tests; check.sh lists them first. They are not counted as done.
 - A result dropped by native code does not show in the comparison, because during a trial calls go to the original. Return
   values are compared for every function that has one; keep it that way (`true` in the tables of crates/verify/src/lib.rs).
 - Calls to the sound library, video decoder, disc and random numbers are recorded, not run, during a comparison. What they
   would answer is made up (`imitate`), so branches that depend on the answer are only checked one way.
-- 42 native functions never ran in the tests; check.sh lists them first. They are not counted as done.
+- Unset value in the original: a vehicle that moves but has nothing to turn to (jets in mission 4) steers by a heading it never
+  set (8004a044). It was 0 the four times this was seen, so the port uses 0, and the machine puts 0 there while comparing.
 - Timing: the outcome of a fight depends on the exact frame rate. In the same raid the original alone ends with 525 to 810
   armour when the machine runs at 30 to 100 percent of the normal time per instruction (`PACE`), and native play with 466 to 736.
-- Not tested: missions 2 to 5, letting passengers off, saves, endings, native code in the front end's menus.
+- Not tested: finishing any mission, letting passengers off, saves, endings, native code in the front end's menus.

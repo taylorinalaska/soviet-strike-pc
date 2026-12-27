@@ -296,3 +296,43 @@ pub fn keep_place(w: &mut impl Host, o: u32) {
     let own = long(here, (x << 12, z << 12));
     w.w16(o + 0x7a, (own >> 12).wrapping_sub(along >> 12) as u16);
 }
+
+/// Speed up or slow down to stay level with the leader of a formation. (0x8003e444)
+pub fn keep_up(w: &mut impl Host, o: u32) {
+    let mut first = w.r32(o + 0x7c);
+    while first != 0 && w.r16(first + 0x66) & 8 == 0 { first = w.r32(first + 0x7c); }
+    let route = w.r32(o + 0x60);
+    if first == 0 || w.r32(first + 0x60) != route { return; }
+    let (step, its) = (w.u16(o + 0x64), w.u16(first + 0x64));
+    let back = w.i8(o + 0x79);
+    let left = if step == its { w.i32(o + 0x68) - back } else {
+        if crate::junction::step_after(w, route, step) != its { return; }
+        let r = w.push(0x30);
+        crate::junction::waypoint(w, route, its, r + 0x10, r + 0x12);
+        let (x, z) = (w.u16(r + 0x10) as i32, w.u16(r + 0x12) as i32);
+        w.pop(0x30);
+        let (x, z) = ((w.i16(o + 0x70) - x).abs(), (w.i16(o + 0x72) - z).abs());
+        w.i32(o + 0x68) + (x + z - (x.min(z) >> 1)) - back
+    };
+    let behind = w.i32(first + 0x68) - (left - w.i16(o + 0x7a));
+    let v = w.r8(o + 0x74);
+    if behind >= 5 { w.w8(o + 0x74, (v & 0xe3) + 4); } else if behind <= -5 { w.w8(o + 0x74, (v & 0x1f) + 0x20); }
+}
+/// How high above the ground something on a route travels. (0x80029f10)
+pub fn lift(_: &mut impl Host, k: u32) -> u32 { match k { 3 => 0x3_0000, 4 => 1, _ => 0 } }
+/// Leave the route; whoever follows leads the formation. (0x8003da68)
+pub fn quit(w: &mut impl Host, o: u32) -> u32 {
+    let route = w.r32(o + 0x60);
+    if route != 0 && route != NO_ROUTE {
+        crate::junction::leave(w, o, route);
+        let next = w.r32(o + 0x80);
+        if next != 0 && w.r16(next + 0x66) & 8 != 0 { let f = w.r16(next + 0x66); w.w16(next + 0x66, f & 0xfff9 | 8); w.w32(next + 0x7c, 0); }
+    }
+    0
+}
+/// Exact heading to a waypoint. (0x8002a044)
+pub fn heading_to(w: &mut impl Host, p: u32, x: i32, z: i32) -> u32 {
+    let v = w.vec(p);
+    let a = w.call(0x8006_0f30, &[(v[0] >> 12).wrapping_sub(x) as u32, (v[2] >> 12).wrapping_sub(z) as u32]);
+    (a << 16).wrapping_add(0x800_0000) & 0xfff_ffff
+}

@@ -360,3 +360,15 @@ pub fn message(w: &mut impl Host, o: u32, way: u32, m: u32, by: u32) -> u32 {
     }
     object::usual(w, o, way, m, by)
 }
+/// (0x80033ec0)
+pub fn remove(w: &mut impl Host, o: u32) -> u32 { route::quit(w, o) }
+/// A guard at a post cannot be sent away. (0x80036b18)
+pub fn guard_message(w: &mut impl Host, o: u32, way: u32, m: u32, by: u32) -> u32 {
+    if w.r8(m) & 0x7f != 2 { let f = w.r32(0x8007_5770u32.wrapping_add(way)); return w.call(f, &[o, way, m, by]); }
+    if w.i16(m + 2) == 1 { 0 } else { object::usual(w, o, way, m, by) }
+}
+/// (0x80036c34)
+pub fn guard_meet(w: &mut impl Host, o: u32, _: u32, other: u32) -> u32 {
+    if object::kind_flags(w, other) & 1 != 0 { w.bits(o + FLAGS, 0, 0x100); }
+    0
+}
