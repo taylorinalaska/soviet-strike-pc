@@ -61,3 +61,5 @@ pub fn after_crash(w: &mut impl Host) {
     let k = w.u16(clips + k * 2);
     w.call(0x8002_cc34, &[ME, 0x4c, k, 0]);
 }
+/// A clip's file and its number there, from 1. (0x80056904)
+pub fn place_of_clip(w: &mut impl Host, k: i32, file: u32, number: u32) { w.set(number, (k & 31) + 1); w.set(file, k >> 5); }

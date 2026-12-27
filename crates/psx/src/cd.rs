@@ -200,6 +200,10 @@ impl Cd {
             }
         }
     }
+    /// Sound that native code decoded itself.
+    pub fn play(&mut self, s: Vec<[i16; 2]>) { self.audio = s.into(); self.muted = false; self.xa_mute = false; }
+    pub fn left(&self) -> bool { !self.audio.is_empty() }
+    pub fn stop(&mut self) { self.audio.clear(); }
     pub fn next_audio(&mut self) -> [i16; 2] {
         let Some(s) = self.audio.pop_front() else { return [0; 2] };
         if self.muted || self.xa_mute { return [0; 2]; }

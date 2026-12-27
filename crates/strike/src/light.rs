@@ -59,3 +59,19 @@ pub fn plain_colour(w: &mut impl Host, normal: u32, material: u32) -> u32 {
     };
     c & l.mask
 }
+/// Light of a scene: direction, contrast, and tables of colours by brightness: 112 steps up to a colour, 256 from the
+/// middle of the scale, 112 from half the colour to white. The record has the direction's two angles, glow, three
+/// parts of the colour and contrast; without one a plain light is used. (0x80014cb4)
+pub fn set_scene(w: &mut impl Host, p: u32) {
+    let (pitch, yaw, glow, colour, contrast) = if p == 0 { (900, 1600, -0x40, [0xc0; 3], 0x50) } else {
+        (w.i16(p + 2), w.i16(p), w.i8(p + 4).clamp(-0x60, 0x60), std::array::from_fn(|k| w.u8(p + 5 + k as u32).min(0xc0)), w.u8(p + 8))
+    };
+    crate::sequence::from_polar(w, 0x10000, pitch as u32, yaw as u32, 0x8009_3004);
+    w.set(0x8007_e260, glow);
+    w.w32(0x8007_e270, contrast);
+    let mix = |v: [u32; 3]| v[0] | v[1].wrapping_mul(0x100) | v[2].wrapping_mul(0x10000);
+    for k in 1..0x71 { w.w32(0x8007_e804 + (k - 1) * 4, mix(colour.map(|c| (((c >> 1) + 0x33) * k / 0x70).wrapping_sub(0x33)))); }
+    let middle = (glow + 0x80) as u32;
+    for k in 1..0x101u32 { w.w32(0x8007_e9c4 + (k - 1) * 4, mix(colour.map(|c| (c.wrapping_sub(middle).wrapping_mul(k) >> 8).wrapping_add(middle)))); }
+    for k in 1..0x71 { w.w32(0x8007_edc4 + (k - 1) * 4, mix(colour.map(|c| (0xff - (c >> 1)) * k / 0x70 + (c >> 1)))); }
+}

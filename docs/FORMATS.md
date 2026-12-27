@@ -25,8 +25,22 @@ RSRC header: 0x10 u32 table offset. Table: tag NTBL (named) or RTBL (unnamed), u
 kind[4], u32 id, u32 offset, u32 size, u16 flags, name[14].
 Kinds: SCR (music script), VH/VB (Sony sound bank header/body), B2DA, seq, txi.
 
-## Streams, not decoded yet
-.FSV and .WVE video start with aa bb cc dd and big-endian chunk sizes. .XA is standard CD audio. .WLD is streamed world data.
+## Films (.FSV 320 x 224, .WVE 224 x 160)
+crates/strike/src/movie.rs; `python -I tools/films.py` lists a film's chunks. 2048-byte sectors: aa bb cc dd, big-endian sector number,
+then 0x7f8 bytes of data. The data of all sectors together is a row of chunks: type (4 letters), big-endian size with this header.
+- `MDEC`: a picture, 15 a second: big-endian width and height at +8, packed codes for the console's picture decoder from +16.
+- `ad20`, `ad21`: sound: from +16 the left side's half of the bytes, then the right side's, as the console's packed samples.
+
+## Speech clips (AXA_00.XA to AXA_11.XA)
+crates/strike/src/recording.rs. 32 clips side by side, one sector each in turn; a sector's own header names its clip (channel 1 to 32).
+Standard CD-XA packed sound at 37800 a second. The table at 8007b1a0 has a pointer per file to its name and, from +0x1a, 32 entries of 0x1c
+bytes: clip name (0x1a bytes) and u16 length in rows of 32 sectors.
+
+## Credits music
+Track 2 of the disc (CREDITS.FOO in the disc's directory): plain 44100 Hz stereo, played at almost twice its level.
+
+## World data (.WLD)
+Streamed world data, not described yet.
 
 ## World
 512 x 512 height cells, 32 x 32 per map block. A missing block has height 13. Positions are 16.16 fixed point; angles have 4096 steps per turn.
@@ -63,7 +77,7 @@ Addresses are for the front end's overlay (FENDCD.OVL at 80097f44).
 24 bytes each, table ended by a zero word: buttons, two rule words, state at the start (+12), three flag bytes, event number (+16), address of the state or 0 (+20).
 
 ## Saved games
-One memory card file, BASLUS-00061SVTSTRKE, 0x700 bytes, read and written whole (crates/strike/src/saves.rs):
+`games.sav` on the PC, the file BASLUS-00061SVTSTRKE on a memory card: 0x700 bytes, read and written whole (crates/strike/src/saves.rs, card.rs):
 - 0x000: 0x200 bytes of card header (title and icon), copied from 800a4f40 of the front end program.
 - 0x200: eight slots of 0x90 bytes:
   - +00 unused by these pages, +04 name: up to 17 letters and a zero (empty: free slot)

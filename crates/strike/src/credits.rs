@@ -1,5 +1,5 @@
 //! The credits page: names from a text file, cut into screens.
-use crate::{draw::*, host::Host, menu::*, pages::*, strings};
+use crate::{draw::*, host::Host, menu::*, pages::*, recording, strings};
 
 const FILE: u32 = 0x800a_415c;
 const LARGE_STEP: u32 = 0x800a_4f14;
@@ -110,6 +110,7 @@ pub fn draw_credits(w: &mut impl Host) {
     if w.r32(IDLE_SINCE).wrapping_add(300) < now {
         if (k as i32) < w.i32(SCREENS) - 1 { w.w32(SCREEN, k + 1); w.w32(IDLE_SINCE, now); } else { set_state(w, PICK_MENU as u32); }
     }
+    recording::step_music(w);
     if w.r32(ENDED) != 0 { w.call(STOP_MUSIC, &[]); w.call(START_MUSIC, &[]); }
 }
 /// (0x8009f144 in the menus)

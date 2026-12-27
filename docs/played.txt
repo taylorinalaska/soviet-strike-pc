@@ -52,3 +52,9 @@
 8001b908 fade to black between front end and mission
 800200bc wait for the next picture
 800442a8 start the disc and make its paths
+80039a5c show a wide picture in pieces
+800521c8 film picture sent in columns
+80052f68 start the sound of a film
+800540b4 play a film
+800543a8 play a film over the pause screen
+8005472c play a story film in a mission

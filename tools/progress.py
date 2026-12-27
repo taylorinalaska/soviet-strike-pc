@@ -28,3 +28,9 @@ print('native and matching the original: %d of %d functions, %d of %d bytes (%.1
 p = {int(l.split()[0], 16) for l in open(f'{r}/docs/played.txt') if l.strip() and l[0] != '#'} - done
 p = [q for q in f if (q[1] & 0x1fffffff if q[0] == 'fend' and q[1] >= 0x80097f44 else q[1]) in p]
 print('native and only checked by playing: %d functions, %d bytes' % (len(p), sum(f[q] for q in p)))
+# Their work is done by native code of another shape.
+o = {int(l.split()[0], 16) for l in open(f'{r}/docs/replaced.txt') if l.strip() and l[0] != '#'}
+o = [q for q in f if q[1] in o and q not in d and q not in p]
+print('replaced by other native code: %d functions, %d bytes' % (len(o), sum(f[q] for q in o)))
+left = [q for q in f if q not in d and q not in p and q not in o]
+print('still original: %d functions, %d bytes:' % (len(left), sum(f[q] for q in left)), ' '.join('%08x' % q[1] for q in sorted(left, key=lambda q: q[1])))

@@ -42,6 +42,17 @@ impl Host for World<'_> {
             done += n;
         }
     }
+    fn raw_sector(&mut self, at: u32, n: u32) -> [u8; 2352] { self.0.cd.disc.sector((at - LEAD_IN) / 2048 + n) }
+    fn play_samples(&mut self, s: Vec<[i16; 2]>) { self.0.cd.play(s) }
+    fn samples_left(&mut self) -> bool { self.0.cd.left() }
+    fn stop_samples(&mut self) { self.0.cd.stop() }
+    fn finish_uploads(&mut self) { if !self.0.comparing() { self.call(0x8005_d5ec, &[0]); } }
+    fn load_save(&mut self, name: &str) -> Option<Vec<u8>> { std::fs::read(self.0.saves.join(name)).ok() }
+    /// The new file takes the old one's place only once it is complete.
+    fn store_save(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let (new, old) = (self.0.saves.join(format!("{name}.new")), self.0.saves.join(name));
+        std::fs::create_dir_all(&self.0.saves).and_then(|_| std::fs::write(&new, bytes)).and_then(|_| std::fs::rename(&new, &old)).is_ok()
+    }
     /// The tables never change after loading, so read them once.
     fn tables(&mut self) -> Rc<Tables> {
         TABLES.with(|t| t.get_or_init(|| {
@@ -98,6 +109,30 @@ pub const REPLACED: &[Native] = natives! {
     0x8001eb18 files::read_all(0 1 2) true;
     0x8001ec00 files::load(0 1 2 3) true;
     0x8001ece0 files::load_new(0 1 2 3 4) true;
+};
+/// Recordings, and the start of the disc: these work the sound output directly, so they are not run when comparing.
+pub const DIRECT: &[Native] = natives! {
+    0x8001d674 files::start(0 1 2) true;
+    0x8001d7d4 files::stop() true;
+    0x800567f4 recording::play(0 1 2) false;
+    0x80056884 recording::play_named(0 1) false;
+    0x800568c0 recording::step() false;
+    0x8005660c recording::stop() false;
+    0x0009e800 recording::start_music() false;
+    0x0009e76c recording::stop_music() false;
+    0x000a3138 card::size() true;
+    0x000a3140 card::open(0 1) true;
+    0x000a3128 card::close() false;
+    0x000a31f8 card::start() false;
+    0x000a32b4 card::stop() false;
+    0x000a32dc card::state() true;
+    0x000a3644 card::format() true;
+    0x000a3760 card::find(0) true;
+    0x000a3938 card::has_room(0) true;
+    0x000a380c card::read(0 1 2) true;
+    0x000a3d2c card::write(0 1 2 3) true;
+    0x000a1d8c card::busy() true;
+    0x000a1e00 card::failed() true;
 };
 /// In both programs.
 pub const COMMON: &[Native] = natives! {
@@ -1132,6 +1167,75 @@ pub const COMMON: &[Native] = natives! {
     0x80044444 startup::before_reads() false;
     0x80040018 startup::nothing() false;
     0x8001f79c strings::format(0 1 2) true;
+    0x8003956c decoder::open_tables() false;
+    0x800395ec decoder::close_tables() false;
+    0x8004b5c4 decoder::forget_tables() false;
+    0x8004b46c decoder::make_tables(0 1) true;
+    0x8003963c decoder::start() false;
+    0x8003977c decoder::restart() false;
+    0x8003969c decoder::set_depth(0 1) false;
+    0x800396c0 decoder::set_size(0 1) false;
+    0x80039740 decoder::open(0 1) false;
+    0x8003979c decoder::stop() false;
+    0x800397fc decoder::pause() false;
+    0x80039c58 decoder::wait_codes() true;
+    0x80039cb4 decoder::wait_pixels() true;
+    0x8004aed4 decoder::pause_when(0) false;
+    0x8004aef0 decoder::pause_after(0) true;
+    0x8004af14 decoder::unpack_some(0 1) true;
+    0x80039a5c decoder::show(0 1 2 3 4 5 6) true;
+    0x80051d50 movie::column_ready() false;
+    0x80051e54 movie::picture(0 1 2) false;
+    0x800521c8 movie::picture_in_columns(0 1 2) false;
+    0x800524b0 movie::next_picture(0 1 2) false;
+    0x800524f4 movie::swap() false;
+    0x80052588 movie::leave_on_first() false;
+    0x80052610 movie::use_24_bits() false;
+    0x80052628 movie::use_15_bits() false;
+    0x8005263c movie::picture_bytes() true;
+    0x80052644 movie::close_picture() false;
+    0x800526c0 movie::open_picture(0 1 2 3 4 5 6 7) true;
+    0x80052998 movie::clock_at(0) true;
+    0x80052a34 movie::send(0 1 2) false;
+    0x80052b3c movie::sent() false;
+    0x80052bc4 movie::left_waiting(0) true;
+    0x80052c38 movie::right_waiting(0) true;
+    0x80052cac movie::eighth_played() false;
+    0x80052e4c movie::set_voice(0 1 2) false;
+    0x80052f24 movie::tick() true;
+    0x80052f68 movie::play() false;
+    0x800530b8 movie::set_format(0) false;
+    0x800530cc movie::run_clock() false;
+    0x800530e0 movie::hold_clock() false;
+    0x800530f4 movie::clock() true;
+    0x80053198 movie::due(0) true;
+    0x80053344 movie::add_sound(0) false;
+    0x80053714 movie::empty_sound() false;
+    0x80053778 movie::silence_voices() false;
+    0x800537d8 movie::close_sound() false;
+    0x80053874 movie::sound_memory() true;
+    0x8005387c movie::sound_bytes() true;
+    0x80053884 movie::open_sound(0 1 2 3 4 5 6) true;
+    0x800540b4 movie::show(0 1 2 3 4) false;
+    0x80054208 movie::keep(0) false;
+    0x800542d4 movie::put_back(0) false;
+    0x800543a0 movie::no_frame() false;
+    0x800543a8 movie::show_over(0 1 2) false;
+    0x8005472c movie::show_story() false;
+    0x80014cb4 light::set_scene(0) false;
+    0x80035418 texture::lay_out(0) false;
+    0x80056904 film::place_of_clip(0 1 2) false;
+    0x8005691c music::plain(0) true;
+    0x80056930 music::plain_kind() true;
+    0x8005698c music::free_object(0 1) false;
+    0x800569ac music::get_object(0) true;
+    0x800569cc music::nothing() false;
+    0x800517c8 strings::forget_all() false;
+    0x80060f30 console::angle_of(0 1) true;
+    0x8006078c console::picture_parts(0 1) false;
+    0x8005fefc console::draw_place(0 1 2 3 4) true;
+    0x8005ffbc console::show_place(0 1 2 3 4) true;
+    0x8005fff8 console::texture_page(0 1 2 3) true;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -1165,6 +1269,7 @@ pub const GAME: &[Native] = natives! {
     0x8009b34c ground::side_lengths(0 1 2 3 4) false;
     0x8009b714 ground::seen_offset(0 1) true;
     0x80098204 level::light_ramp(0) false;
+    0x8009bfb8 game::nothing_in_mission() false;
 };
 /// Only while the front end's overlay is loaded. Both overlays share their addresses, so these are
 /// listed without the top bit.
@@ -1316,6 +1421,8 @@ pub const LIBRARY: &[u32] = &[0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x
     // Files: open, close. Start and stop of graphics, a single shape, pads, interrupts, cards, echo, sound memory, transforms.
     0x8001db4c, 0x8001d828, 0x8005d14c, 0x8005daf0, 0x8005c210, 0x8005c220, 0x8005c230, 0x8005c624, 0x8005c260, 0x8005c120, 0x8005c110, 0x8005c130,
     0x8005c0e0, 0x8005c280, 0x8005c2a0, 0x80064118, 0x8006c1a0, 0x80060870, 0x8005c140, 0x8005c6b4,
+    // Films: decoder and sound unit callbacks, waits, echo, levels, screens; sound interrupts.
+    0x80072868, 0x80072888, 0x800728ac, 0x8006d67c, 0x8006d7ec, 0x8006d7ac, 0x8006d4a8, 0x8006e294, 0x8006e234, 0x8006e104, 0x8006e0b0, 0x8005e0e4, 0x8005dc88,
     // Counter; in the menus: stop and start the credits' music.
     0x8005c350, 0x0009e76c, 0x0009e800];
 /// Stand in for a library call: do what the game waits for, and hash what it would send.
@@ -1341,11 +1448,14 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
         0x8001_db4c => { let mut p = a; loop { let c = m.read8(p); c.hash(&mut h); p += 1; if c == 0 { break; } } b.hash(&mut h); }
         0x8005_c210 => (a, b, c, m.r[7]).hash(&mut h),
         0x8006_c1a0 => (a, b).hash(&mut h),
-        0x8005_daf0 => for k in 1..10 { let v = m.ram_r32(a + k * 4); (if matches!(k, 3 | 7 | 9) { v & 0xffff } else { v }).hash(&mut h); },
+        0x8005_daf0 => for k in 1..=(m.ram_r32(a) >> 24).min(9) { let v = m.ram_r32(a + k * 4); (if matches!(k, 3 | 7 | 9) { v & 0xffff } else { v }).hash(&mut h); },
         0x8006_4748 | 0x8006_4788 | 0x8006_57d0 => {}
         0x8006_1218 | 0x8006_4d8c | 0x8006_5270 | 0x8006_d854 => (a, b).hash(&mut h),
         // The fields that the game sets; the others are left over from other code.
         0x8006_d8cc => for k in [0, 4, 8, 0x14, 0x1c, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38] { let v = m.ram_r32(a + k); (if matches!(k, 0x14 | 0x38) { v & 0xffff } else { v }).hash(&mut h); },
+        0x8006_e294 => (m.ram_r32(a), m.ram_r32(a + 4)).hash(&mut h),
+        0x8006_d4a8 => (a, b).hash(&mut h),
+        0x8005_e0e4 | 0x8005_dc88 => {}
         0x8006_4158 | 0x8006_aa68 => (a, b, c).hash(&mut h),
         0x8006_9b00 | 0x8006_a6b4 | 0x8006_9ef0 => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..if f == 0x8006_9ef0 { 1 } else { 3 } { m.ram_r32(m.r[29] + 16 + k * 4).hash(&mut h); } }
         0x8006_14e4 | 0x8007_1758 | 0x8003_9c58 | 0x8003_9cb4 => {}
@@ -1354,6 +1464,10 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     match f {
         // Nothing is read back, so what is read must not depend on where the buffer is.
         0x8005_d878 => { let size = m.ram_r32(a + 4); for k in 0..((size & 0xffff) * (size >> 16) / 2).min(0x4_0000) { m.write32(b + k * 4 & !3, 0x739c_0001); } }
+        // The interrupt after the last column of a film's picture.
+        0x8007_2868 => { m.r[2] = 0; let p = m.read32(0x8007_e1a4); if p != 0 { m.write32(p + 0x11c, 1); } }
+        0x8007_2888 | 0x8007_28ac | 0x8006_d7ec | 0x8006_d4a8 | 0x8006_e234 | 0x8005_c6b4 => m.r[2] = 0x4321,
+        0x8005_e0e4 | 0x8005_dc88 => { for k in 0..if f == 0x8005_e0e4 { 5 } else { 23 } { m.write32(a + k * 4, 0); } m.r[2] = a; }
         0x8007_1758 => m.r[2] = (m.recorded.as_ref().map_or(0, |r| r.len()) as u32 * 7919 + 12345) & 0x7fff,
         0x8003_9c58 | 0x8003_9cb4 => m.r[2] = 1,
         0x8006_e050 | 0x8006_dff0 => m.r[2] = b.min(0x7f000),

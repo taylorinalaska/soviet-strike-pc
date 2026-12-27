@@ -212,7 +212,6 @@ pub fn open_disc(w: &mut impl Host) {
     for (to, name) in [(DATA, 0x8007_e13c), (0x8008_8974, 0x8007_e144), (0x8008_8934, 0x8007_e14c)] { strings::copy(w, to, DRIVE); strings::append(w, to, name); }
     w.w32(0x8007_df40, 0x8007_666c);
     w.w32(0x8007_df38, 1);
-    w.call(0x8001_cf88, &[DATA]);
 }
 /// (0x80044444)
 pub fn before_reads(w: &mut impl Host) { game::nothing_4(w); }

@@ -286,3 +286,5 @@ pub fn format(w: &mut impl Host, to: u32, pattern: u32, values: u32) -> i32 {
     w.w8(to + out.len() as u32, 0);
     out.len() as i32
 }
+/// (0x800517c8)
+pub fn forget_all(w: &mut impl Host) { w.call(0x8005_1020, &[]); for k in 0..0xa0 { w.w8(0x8008_8d54 + k, 0); } }

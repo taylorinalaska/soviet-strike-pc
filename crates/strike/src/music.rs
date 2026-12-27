@@ -924,3 +924,13 @@ pub fn end_track_player(w: &mut impl Host, p: u32, _how: u32) {
     }
     w.w32(p, NONE);
 }
+/// A new object of the plainest kind. (0x8005691c)
+pub fn plain(w: &mut impl Host, p: u32) -> u32 { w.w32(p, 0x8001_0d60); p }
+/// (0x80056930)
+pub fn plain_kind(_: &mut impl Host) -> u32 { 0 }
+/// (0x8005698c)
+pub fn free_object(w: &mut impl Host, p: u32, k: u32) { w.call(0x8001_4024, &[p, k]); }
+/// (0x800569ac)
+pub fn get_object(w: &mut impl Host, bytes: u32) -> u32 { w.call(0x8005_8254, &[bytes]) }
+/// (0x800569cc)
+pub fn nothing(_: &mut impl Host) {}

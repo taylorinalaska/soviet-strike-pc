@@ -35,9 +35,10 @@ fn main() {
     }
     if let Ok(p) = std::env::var("PACE") { m.pace = p.parse().unwrap(); }
     if std::env::var("TRACE").is_ok() { m.trace = Some(Default::default()); }
+    m.saves = std::env::var("SAVES").map_or(out.join("saves"), Into::into);
     match std::env::var("NATIVE").as_deref() {
         Ok("check") => { psx::compare::ignore_unused(verify::unused); m.record_library(verify::LIBRARY, verify::imitate); m.install_replaced(verify::REPLACED); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); m.install_checked(verify::FEND); }
-        Ok("use") => { m.install(verify::REPLACED); m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
+        Ok("use") => { m.install(verify::REPLACED); m.install(verify::DIRECT); m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
         _ => {}
     }
     let pokes: Vec<(u64, String)> = std::env::var("POKE").map_or(vec![], |s| s.split(',').filter(|k| !k.is_empty()).map(|k| { let (f, b) = k.split_once(':').unwrap(); (f.parse().unwrap(), b.to_string()) }).collect());

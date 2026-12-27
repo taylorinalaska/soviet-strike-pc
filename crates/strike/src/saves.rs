@@ -64,7 +64,7 @@ const MESSAGES: [(u32, &[(u32, i32)]); 18] = [
     (0x8000, &[(0x70, 0x59), (0x71, 0x66), (0x72, 0x73), (0x73, 0x8d), (0x59, 0x9a)]),
 ];
 
-/// The game's memory card program, still original.
+/// Where the games are kept (card.rs), called by address so that it can be compared with the original's memory card.
 mod card {
     use super::Host;
     pub const NONE: i32 = -3;

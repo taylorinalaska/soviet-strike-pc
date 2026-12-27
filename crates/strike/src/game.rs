@@ -738,3 +738,5 @@ pub fn close_panel(w: &mut impl Host) {
     w.call(f, &[p]);
     w.w32(0x8007_5b5c, 0);
 }
+/// (0x8009bfb8)
+pub fn nothing_in_mission(_: &mut impl Host) {}

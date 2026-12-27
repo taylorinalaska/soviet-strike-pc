@@ -141,6 +141,8 @@ impl Machine {
         self.touched_io = io;
         out
     }
+    /// Whether native code runs only to be compared with the original.
+    pub fn comparing(&self) -> bool { self.trial.is_some() }
     pub(crate) fn give_up_if_trial(&mut self) { if self.trial.is_some() { std::panic::resume_unwind(Box::new(GaveUp)); } }
 }
 
@@ -148,8 +150,11 @@ impl Machine {
 /// If the trial reaches the hardware, only the original runs and the call counts as skipped.
 /// Checked functions may call other checked functions: those are checked during the original's run.
 fn check(m: &mut Machine) {
+    if m.recorded.is_some() && LIBRARY_LIST.with(|l| l.borrow().contains(&m.hook_addr)) { return library(m); }
     let addr = m.hook_addr; // hooks take no address, so the call site says which one this is
-    if m.trial.is_some() || AGAIN.with(|a| a.get()) { run_original(m, addr); return; }
+    // While a long function runs again, what it calls has been compared, but not what interrupts call (they run with interrupts off).
+    let again = AGAIN.with(|a| a.get());
+    if m.trial.is_some() || again && m.sr & 1 != 0 { run_original(m, addr); return; }
     let n = TABLE.with(|t| t.borrow()[&addr]);
     let before = Regs::take(m);
     let (sp, tick, outer, outer_io) = (m.r[29], m.next_tick, m.journal.take(), m.touched_io);
@@ -190,7 +195,7 @@ fn check(m: &mut Machine) {
                 (m.journal, m.touched_io) = (outer, outer_io);
                 AGAIN.with(|a| a.set(true)); // what it calls has been compared
                 run_original(m, addr);
-                AGAIN.with(|a| a.set(false));
+                AGAIN.with(|a| a.set(again));
             } else {
                 m.sr = before.sr;
                 m.touched_io |= outer_io;

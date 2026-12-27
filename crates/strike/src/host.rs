@@ -29,6 +29,17 @@ pub trait Host {
     /// Where a file is ("FOLDER\\NAME.EXT", in capitals) and its size, and bytes from such a place to memory.
     fn find_file(&mut self, path: &str) -> Option<(u32, u32)>;
     fn read_file(&mut self, at: u32, to: u32, bytes: u32);
+    /// A sector with all its parts, counted from a file's place.
+    fn raw_sector(&mut self, at: u32, n: u32) -> [u8; 2352];
+    /// Play decoded sound over the rest, instead of what played before; whether some is left; and stop.
+    fn play_samples(&mut self, s: Vec<[i16; 2]>);
+    fn samples_left(&mut self) -> bool;
+    fn stop_samples(&mut self);
+    /// Wait until pictures sent to video memory have arrived. Only native code is fast enough to need it.
+    fn finish_uploads(&mut self);
+    /// Read a file of saved games; write one, and whether that worked.
+    fn load_save(&mut self, name: &str) -> Option<Vec<u8>>;
+    fn store_save(&mut self, name: &str, bytes: &[u8]) -> bool;
 
     fn u8(&mut self, a: u32) -> u32 { self.r8(a) as u32 }
     fn u16(&mut self, a: u32) -> u32 { self.r16(a) as u32 }

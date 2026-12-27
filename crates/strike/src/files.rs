@@ -26,6 +26,29 @@ const NO_MEMORY: i32 = -22;
 fn text(w: &mut impl Host, mut p: u32) -> String { let mut s = String::new(); if p != 0 { while w.r8(p) != 0 { s.push(w.r8(p) as char); p += 1; } } s }
 fn is_open(w: &mut impl Host, f: u32) -> bool { f < COUNT && w.r32(OPEN + f * 24) != 0 }
 
+/// Make files usable: functions that give and take back memory, and the places to look in. (0x8001d674)
+pub fn start(w: &mut impl Host, take: u32, give: u32, places: u32) -> i32 {
+    if (take == 0) != (give == 0) { return BAD_CALL; }
+    let (take, give) = if take == 0 { (0x8001_d23c, 0x8001_d270) } else { (take, give) };
+    w.w32(TAKE, take);
+    w.w32(TAKE - 4, give);
+    for f in 0..COUNT { w.w32(OPEN + f * 24, 0); }
+    // Of the four kinds of place only the first is there.
+    for k in 0..4 { w.w32(0x8009_10a0 + k * 4, (k != 0) as u32); }
+    w.w32(0x8007_df34, 1);
+    w.w32(PLACES, if places == 0 { 0x8007_4e3c } else { places });
+    0
+}
+/// (0x8001d7d4)
+pub fn stop(w: &mut impl Host) -> i32 {
+    if w.r32(0x8007_df34) != 1 { return -1; }
+    w.w32(TAKE, 0x8001_d23c);
+    w.w32(TAKE - 4, 0x8001_d270);
+    w.w32(0x8007_df34, 0);
+    0
+}
+/// Where an open file is on the disc, and its size.
+pub fn place(w: &mut impl Host, f: u32) -> (u32, u32) { let r = OPEN + f * 24; (w.r32(r + 4), w.r32(r + 8)) }
 /// One path from a folder and a name, written the way the disc has it: capitals, no version number, "\" between.
 pub fn join(folder: &str, name: &str) -> String {
     let apart = |c: Option<char>| c.is_some_and(|c| !"\\/:;.".contains(c));

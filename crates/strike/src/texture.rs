@@ -369,3 +369,69 @@ pub fn load_level_page(w: &mut impl Host) -> u32 {
 }
 /// (0x80035210)
 pub fn free_level_page(w: &mut impl Host) -> u32 { let p = w.r32(LEVEL_PAGE); unlock(w, p, 0); 0 }
+/// Classes of pages: their number, then one record each: list (+0), free, used and all (+0xc), page size (+0x10).
+const CLASSES: u32 = 0x8007_e330;
+const PAGE: u32 = 0x18;
+/// Lay out video memory for textures. The layout is a list of page sizes with a list of places each, or the
+/// game's own. A place below zero repeats the last one as a grid of so many pages. (0x80035418)
+pub fn lay_out(w: &mut impl Host, layout: u32) {
+    let layout = if layout == 0 { 0x8007_56cc } else { layout };
+    w.w32(FRAME, 0);
+    w.w32(0x8007_e32c, 0x140);
+    for k in 0..0xaf0 / 4 { w.w32(LOADED + k * 4, 0); }
+    for k in 0..0x400 { w.w32(GROUND + k * 4, 0xffff_0000); }
+    let mut count = 0;
+    while w.r32(layout + count * 8 + 4) != 0 { count += 1; }
+    let classes = w.call(0x8001_f210, &[count * 4 + 4, 1]);
+    w.w32(CLASSES, classes);
+    if classes == 0 { w.call(0x8007_1688, &[!0]); return; }
+    w.w8(classes, count as u8);
+    for k in 0..count & 0xff {
+        let from = layout + k * 8;
+        let list = w.r32(from + 4);
+        let mut places = vec![];
+        loop { let v = (w.i16(list + places.len() as u32 * 4), w.i16(list + places.len() as u32 * 4 + 2)); if v == (0, 0) { break; } places.push(v); }
+        let n = places.iter().fold(0u32, |n, v| if v.0 < 0 { n.wrapping_sub(1).wrapping_add((v.0 * v.1) as u32) } else { n + 1 });
+        let class = w.call(0x8001_f210, &[n.wrapping_sub(1).wrapping_mul(PAGE).wrapping_add(0x2c), 1]);
+        if class == 0 { w.call(0x8007_1688, &[!0]); return; }
+        for j in 0..3 { w.w8(class + 0xc + j, n as u8); }
+        let (wide, high) = (w.r16(from), w.r16(from + 2));
+        w.w16(class + 0x10, wide);
+        w.w16(class + 0x12, high);
+        crate::bindings::new_list(w, class);
+        for j in 0..n { list::push_back(w, class, class + 0x14 + j * PAGE); }
+        w.w32(classes + k * 4 + 4, class);
+        let mut p = class + 0x14;
+        let put = |w: &mut _, p: u32, x: i32, y: i32| {
+            Host::w32(w, p + 0x14, 0);
+            Host::w16(w, p + 0x10, x as u16);
+            Host::w16(w, p + 8, y as u16);
+            Host::w8(w, p + 0xd, 0);
+            let v = Host::call(w, 0x8005_fff8, &[0, 0, x as u32, y as u32]);
+            Host::w16(w, p + 0xa, v as u16);
+        };
+        let mut last = (0, 0);
+        for v in places {
+            if v.0 < 0 {
+                p -= PAGE;
+                for j in 0..-v.1 { for i in 0..-v.0 { put(w, p, last.0 + i * wide as i32, last.1 + j * high as i32); p += PAGE; } }
+            } else { put(w, p, v.0, v.1); p += PAGE; }
+            last = v;
+        }
+    }
+    // Smallest pages first: by height, then width.
+    for i in 0..(count & 0xff).saturating_sub(1) {
+        let first = w.r32(classes + i * 4 + 4);
+        let (mut best, mut at) = (first, i);
+        for j in i + 1..count & 0xff {
+            let c = w.r32(classes + j * 4 + 4);
+            if (w.u16(c + 0x12), w.u16(c + 0x10)) < (w.u16(best + 0x12), w.u16(best + 0x10)) { (best, at) = (c, j); }
+        }
+        if best != first { w.w32(classes + at * 4 + 4, first); w.w32(classes + i * 4 + 4, best); }
+    }
+    for k in (0..count & 0xff).rev() {
+        let class = w.r32(classes + k * 4 + 4);
+        if w.r32(class + 0x10) == 0x20_0020 { w.w32(0x8007_e610, class); }
+        for j in 0..w.u8(class + 0xc) { let p = class + 0x14 + j * PAGE; w.w8(p + 0xc, j as u8); w.w8(p + 0xe, k as u8); }
+    }
+}

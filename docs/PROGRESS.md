@@ -38,7 +38,7 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/verify/src/lib.rs` (address, module::function(argument numbers),
    is the result checked) and the names to docs/symbols.tsv. Both overlays share their addresses, so the front end's functions are listed
    without the top bit (0009xxxx); its modules are named in `FEND` in that script.
-3. Run `bash tools/check.sh` (about ten minutes). It plays 38 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
+3. Run `bash tools/check.sh` (ten to twenty minutes). It plays 40 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
    people pickup and landing, two raids; title; missions 2 to 5: a raid and a pickup each) and compares every call. Done means compared and never different; it writes docs/checked.txt.
 4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
@@ -57,6 +57,7 @@ the harness's return address, and the unused word after a message table's end ma
 - [x] Save states (exact replay), comparison harness, playable window
 - [~] File formats: containers read for all 88 tagged and .RES files (crates/strike/src/data.rs, docs/FORMATS.md). Contents mostly not decoded.
 - [~] Native rewrite: run tools/progress.py
+- [x] Films, speech clips, credits music and saved games work without the disc and memory card hardware
 - [ ] Verification over all missions
 - [ ] Game runs without the reference machine
 - [ ] PC features: resolutions, widescreen, settings, key binding
@@ -78,10 +79,22 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- Still original in the mission game: the video decoder and its film players (8003956c to 80039cb4, 80051d50 to 800569d4, 8005a71c),
-  starting and stopping the disc for them (8001cf88, 8001d674, 8001d7d4), textures and light tables (80014cb4, 80035418, 8004af14,
-  8004b46c), `main` (800201b8), and the console's own library (from 8005b5fc), which the native code calls for drawing, sound,
-  pads and interrupts. The library is the last thing that ties the game to the reference machine.
+- Still original: `main` (800201b8) and the console's own library (from 8005b5fc), which the native code calls for drawing, sound, pads and
+  interrupts. The library is the last thing that ties the game to the reference machine: replace it part by part (drawing lists to a
+  native renderer first, then sound sequences and voices, pads, heap and timing).
+- console.rs has the library functions that only compute (angles, texture page numbers, usual drawing settings). GsGetTimInfo (8006078c) is
+  translated but no compared stretch reached it. After it: rand, memcpy, SetDrawMode, then the drawing library.
+- Count on 2026-12-27: 1102 of 1324 game functions compared and equal (83.9 % of the bytes, 254 million calls), 46 only checked by playing, 102 replaced,
+  74 small ones not reached by any test (72 of them are translated; no native version: 800201b8, 8004ee58; progress.py lists all as "still original").
+- While a long function runs again with interrupts, what interrupts call is now compared too; before, it was silently left out.
+- Functions in docs/replaced.txt have no counterpart: native code does their work in another way (disc access, film streaming, speech
+  clips, credits music, memory card). The ones that act on the machine directly are listed as `DIRECT` in crates/verify/src/lib.rs and run
+  only in native play, not while comparing.
+- Films (movie.rs, decoder.rs), story films in missions 1 and 4, and the intro play natively and look the same as the original's.
+- Speech clips and credits music (recording.rs) are decoded to samples at once. Loudness over 2-second stretches follows the original's.
+- Saved games (card.rs) are one file, `games.sav`, with the content the memory card's file had: `python -I tools/card.py card.mcd games.sav`
+  takes it out of a card image. play.exe keeps it in `saves/`, run.exe in `SAVES=` or `<out dir>/saves`. Loading, replacing, creating the file and
+  saving two games were played in both versions with the same buttons, and look the same. The texts still say "Memory Card".
 - Files are read by crates/strike/src/files.rs straight from the disc image, at once, through `Host::find_file` and `read_file`.
   A mod folder can be laid over the disc there. These functions work in another way than the original's, so `check_replaced`
   (crates/psx/src/compare.rs) asks only that everything they write, and their result, is also there after the original has run.
@@ -92,8 +105,7 @@ the harness's return address, and the unused word after a message table's end ma
 - `python -I tools/unused.py` lists functions that nothing refers to (a profiler for the developers' PC and leftovers). They are
   left out of the count.
 - The pause screen is native. Real crew calls were not met in play; they were forced by setting the caller (8007e0c4).
-- Front end: native except the memory card program (800a1b24 to 800a3d2c), which PC save files will replace, and the credits' disc
-  music (8009e6c8, 8009e76c, 8009e800). `run`, `start`, `stop`, the load and save pages and others in docs/played.txt wait for buttons
+- Front end: all native. `run`, `start`, `stop`, the load and save pages and others in docs/played.txt wait for buttons
   or read files, so they cannot be compared call by call; they were checked by playing both versions and comparing pictures.
 - Then mission code that no stretch reaches yet (finishing a mission, events that change routes and weapons).
 - Native functions that never ran in the tests are listed first by check.sh. They are not counted as done.
@@ -107,5 +119,5 @@ the harness's return address, and the unused word after a message table's end ma
   armour when the machine runs at 30 to 100 percent of the normal time per instruction (`PACE`), and native play with 466 to 736.
 - Played natively from a cold start: intro films, menus, saving, loading, formatting a card, credits, idle film, into mission 1, and
   losing the last life with its message and the way back to the menus. Pictures match the original except for timing and random clips.
-- Not tested: finishing any mission, letting passengers off, endings, the two story messages that play as films, the hidden films of
+- Not tested: finishing any mission, letting passengers off, endings, the hidden films of
   the save page, sound by ear, the window and a gamepad by hand.
