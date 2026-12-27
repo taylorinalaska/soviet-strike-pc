@@ -1,0 +1,8 @@
+[package]
+name = "psx"
+version = "0.1.0"
+edition = "2021"
+description = "Reference PS1 machine used to check the native Soviet Strike code. Not part of the final game."
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+bincode = "1"

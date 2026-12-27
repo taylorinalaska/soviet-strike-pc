@@ -1,0 +1,5 @@
+[package]
+name = "strike"
+version = "0.1.0"
+edition = "2021"
+description = "Soviet Strike, native. Game code with no PS1 dependencies."

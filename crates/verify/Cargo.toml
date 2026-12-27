@@ -1,0 +1,9 @@
+[package]
+name = "verify"
+version = "0.1.0"
+edition = "2021"
+description = "Checks native game code against the original. Never shipped."
+[dependencies]
+psx = { path = "../psx" }
+strike = { path = "../strike" }
+png = "0.17"

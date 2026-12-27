@@ -1,0 +1,11 @@
+[package]
+name = "play"
+version = "0.1.0"
+edition = "2021"
+description = "Development window: plays the game while the rewrite is in progress."
+[dependencies]
+psx = { path = "../psx" }
+verify = { path = "../verify" }
+minifb = { version = "0.28", default-features = false }
+cpal = "0.15"
+gilrs = "0.11"

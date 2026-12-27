@@ -1,0 +1,13 @@
+"""Count original game functions and how many have a checked native replacement."""
+import os, re
+r = os.path.join(os.path.dirname(__file__), '..')
+f = {}
+for w in ('game', 'fend'):
+    for l in open(f'{r}/decomp/{w}/functions.tsv'):
+        a, n, s, *_ = l.rstrip('\n').split('\t'); a = int(a, 16)
+        if 0x80010000 <= a < 0x8005b5fc: f[('exe', a)] = max(int(s), f.get(('exe', a), 0))
+        elif a >= 0x80097f44: f[(w, a)] = int(s)
+done = {int(x, 16) for x in re.findall(r'^\s+0x([0-9a-f]{8}) \w+ (?:true|false);', open(f'{r}/crates/verify/src/lib.rs').read(), re.M)}
+for k in ('exe', 'game', 'fend'): print(k, 'functions', sum(1 for q in f if q[0] == k), 'bytes', sum(v for q, v in f.items() if q[0] == k))
+d = [q for q in f if q[1] in done and q[0] != 'fend']
+print('native %d of %d functions, %d of %d bytes (%.1f%%)' % (len(d), len(f), sum(f[q] for q in d), sum(f.values()), 100*sum(f[q] for q in d)/sum(f.values())))

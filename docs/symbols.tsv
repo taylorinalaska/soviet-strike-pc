@@ -1,0 +1,17 @@
+# address	name (native replacement in crates/strike)
+80017fd4	sin_cos
+8001a814	rotate
+8001a290	line_side
+80018ce8	length
+8001832c	div_unsigned
+80018384	div
+800182e0	sqrt
+800436d8	map_layer
+8001602c	shade
+80051568	find_glyph
+80051810	measure_text
+8003a680	closer_to_camera
+80097f48	line_visible
+8009c1d8	map_cell
+8009accc	terrain_height
+800201b8	main
