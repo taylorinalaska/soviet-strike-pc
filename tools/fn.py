@@ -9,7 +9,12 @@ for l in open(p):
 p = os.path.join(d, '..', '..', 'docs', 'symbols.tsv')
 if os.path.exists(p):
     for l in open(p):
-        if l.strip() and l[0] != '#': a, n, *_ = l.rstrip('\n').split('\t'); sym['FUN_' + a] = n
+        if l.strip() and l[0] != '#':
+            a, n, *_ = l.rstrip('\n').split('\t')
+            # Overlay names: the front end's are listed without the top bit.
+            if a >= '80097f44' and sys.argv[1] == 'fend': continue
+            if a < '1' and sys.argv[1] != 'fend': continue
+            sym['FUN_%08x' % (int(a, 16) | 0x80000000)] = n
 src = open(d + '/all.c').read().split('// ==== ')
 src = {s[:8]: s[9:] for s in src if s}
 for a in sys.argv[2:]:

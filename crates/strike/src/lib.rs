@@ -44,3 +44,7 @@ pub mod math;
 pub mod terrain;
 pub mod texture;
 pub mod text;
+pub mod bindings;
+pub mod strings;
+pub mod menu;
+pub mod pages;

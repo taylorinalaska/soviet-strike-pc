@@ -8,6 +8,8 @@
 //! Input script: "frame:hexbuttons,..." each held until the next entry.
 use psx::{cd::Disc, Machine};
 use std::{fs, path::Path};
+/// Stops the machine at the last frame, even inside a call from native code.
+const END: &str = "end";
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let root = Path::new(&a[1]);
@@ -25,23 +27,30 @@ fn main() {
     if let Ok(p) = std::env::var("PACE") { m.pace = p.parse().unwrap(); }
     if std::env::var("TRACE").is_ok() { m.trace = Some(Default::default()); }
     match std::env::var("NATIVE").as_deref() {
-        Ok("check") => { psx::compare::ignore_unused(verify::unused); m.record_library(verify::LIBRARY, verify::imitate); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); }
-        Ok("use") => { m.install(verify::COMMON); m.install(verify::GAME); }
+        Ok("check") => { psx::compare::ignore_unused(verify::unused); m.record_library(verify::LIBRARY, verify::imitate); m.install_checked(verify::COMMON); m.install_checked(verify::GAME); m.install_checked(verify::FEND); }
+        Ok("use") => { m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
         _ => {}
     }
     let pokes: Vec<(u64, String)> = std::env::var("POKE").map_or(vec![], |s| s.split(',').filter(|k| !k.is_empty()).map(|k| { let (f, b) = k.split_once(':').unwrap(); (f.parse().unwrap(), b.to_string()) }).collect());
     let t = std::time::Instant::now();
-    let mut loud = 0u64;
-    let mut wav = vec![];
-    while m.frame < frames && m.fault.is_none() {
+    // Total of loud samples, and all sound.
+    let heard = std::rc::Rc::new(std::cell::RefCell::new((0u64, vec![])));
+    let (start, h, dir) = (m.frame, heard.clone(), out.to_path_buf());
+    m.between = Some(Box::new(move |m| {
+        let mut h = h.borrow_mut();
+        h.0 += m.audio.iter().filter(|s| s[0].unsigned_abs() > 200).count() as u64;
+        h.1.append(&mut m.audio);
+        if every > 0 && m.frame > start && m.frame % every == 0 { shot(m, &dir.join(format!("f{:06}.png", m.frame))); }
+        if m.frame >= frames && m.fault.is_none() { m.fault = Some(END.into()); return; }
         m.pad[0] = keys.iter().rev().find(|k| k.0 <= m.frame).map_or(0, |k| k.1);
         let now = m.frame;
-        for (_, c) in pokes.iter().filter(|p| p.0 == now) { poke(&mut m, c); }
-        m.run_frame();
-        loud += m.audio.iter().filter(|s| s[0].unsigned_abs() > 200).count() as u64;
-        wav.append(&mut m.audio);
-        if every > 0 && m.frame % every == 0 { shot(&m, &out.join(format!("f{:06}.png", m.frame))); }
-    }
+        for (_, c) in pokes.iter().filter(|p| p.0 == now) { poke(m, c); }
+    }));
+    m.between_frames();
+    while m.fault.is_none() { m.run_frame(); }
+    m.between = None;
+    m.fault.take_if(|f| f == END);
+    let (loud, wav) = heard.take();
     if std::env::var("WHERE").is_ok() { for (o, kind, d, p) in objects(&m) { println!("object {o:08x} {kind} use {} flags {d:08x} at {:x} {:x} {:x}", d >> 29, p[0], p[1], p[2]); } }
     let who = m.ram_r32(0x8007_5b24);
     if who >> 24 == 0x80 { println!("armour {}", m.ram_r32(who + 0x28) as i16); }

@@ -88,6 +88,13 @@ pub struct Machine {
     pub recorded: Option<Vec<(u32, [u32; 4], u64)>>,
     #[serde(skip)]
     pub trace: Option<std::collections::HashMap<u32, u64>>,
+    /// Work between frames: input, picture, sound. Native code may call original code that waits
+    /// for buttons over many frames, so this also runs in the middle of such calls.
+    #[serde(skip)]
+    pub between: Option<Box<dyn FnMut(&mut Machine)>>,
+    /// How many calls from native to original code are open. The state can only be saved at 0.
+    #[serde(skip)]
+    pub nested: u32,
 }
 
 impl Machine {
@@ -105,7 +112,7 @@ impl Machine {
             ram, scratch: vec![0; 1024], gte: Default::default(), gpu: gpu::Gpu::new(), spu: spu::Spu::new(),
             cd: cd::Cd::new(disc), mdec: Default::default(), dma: Default::default(), timers: Default::default(),
             istat: 0, imask: 0, cyc: 0, pace: 0, pace_rest: 0, next_tick: 0, next_line: LINE_CYC, next_sample: 768, line: 0, frame: 0,
-            bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false, trial: None, frame_fill: None, watch: None, recorded: None,
+            bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false, trial: None, frame_fill: None, watch: None, recorded: None, between: None, nested: 0,
         }
     }
     pub(crate) fn note_sr(&mut self) { if self.sr_log.len() == 12 { self.sr_log.pop_front(); } self.sr_log.push_back((self.cyc, self.pc, self.r[31], self.sr)); }
@@ -118,9 +125,15 @@ impl Machine {
         *self = m;
         Ok(())
     }
-    /// Run until the next vertical blank (or a fault).
+    /// Run until the next vertical blank, or a fault, then do the work between frames.
     pub fn run_frame(&mut self) {
         let f = self.frame;
         while self.frame == f && self.fault.is_none() { self.step(); }
+        self.between_frames();
+    }
+    pub fn between_frames(&mut self) {
+        let Some(mut f) = self.between.take() else { return };
+        f(self);
+        self.between = Some(f);
     }
 }

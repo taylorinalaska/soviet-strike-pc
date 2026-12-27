@@ -49,3 +49,15 @@ a prefix code. See `unpack` in `crates/strike/src/texture.rs`.
 ## Map blocks and models
 A block starts with flag bits (2 models, 4 textures, 8 sound bank) and the places of those parts in words. Model files are
 chunks of tag, size, number and content; see `crates/strike/src/blocks.rs`.
+
+## Tables in the front end program
+Addresses are for the front end's overlay (FENDCD.OVL at 80097f44).
+- Passwords, 800a44b0: 52 bytes each until one starts with 0. Ten hidden letters (`letter = (byte ^ 0x0c) - 0x3c`), two unused bytes, then
+  pairs of 32-bit (kind, value) ended by kind 3. Kind 0 sets the attempts, 1 sets flags, 2 sets the mission. The first five belong to the missions.
+- Menus, 800a3e84: 28 bytes each: number of choices, current choice, then the page number of each choice.
+- Pages, 800a3ed8: 24 bytes each: page number, functions to draw, handle a button, open and close, and 1 while something is being changed.
+- Story files, 800a4c04: 148 bytes each: number of items, current item, then 28 bytes per item: three text numbers and a file name.
+- Control layouts, 800a4200: 88 bytes each: eleven pairs of 32-bit (rule in the top 4 bits and event in the low 8, buttons).
+
+## Button bindings
+24 bytes each, table ended by a zero word: buttons, two rule words, state at the start (+12), three flag bytes, event number (+16), address of the state or 0 (+20).

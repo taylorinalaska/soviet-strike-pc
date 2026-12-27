@@ -13,7 +13,7 @@ pub fn slot(w: &mut impl Host) -> u32 { let p = w.r32(NEXT); w.add(NEXT, SLOT); 
 pub fn done(w: &mut impl Host) { if w.add(USED, 1) >= w.i32(LIMIT) { w.call(0x8001_3778, &[]); } }
 
 /// Wait for the graphics chip, adding the leftover work to a counter.
-fn sync(w: &mut impl Host) {
+pub fn sync(w: &mut impl Host) {
     let lost = if w.r32(FLIP) == 0 { 0x8007_e520 } else { 0x8007_e738 };
     let n = w.call(0x8005_d5ec, &[1]);
     w.add(lost, n as i32);
@@ -261,3 +261,46 @@ pub fn text_shadowed(w: &mut impl Host, s: u32, x: i32, y: i32, wide: i32, colou
 }
 /// Colour of a gauge reading: normal, low or critical. (0x80037224)
 pub fn gauge_colour(w: &mut impl Host, v: i32, low: i32, critical: i32) -> u32 { let k = if v > low { 0 } else if critical < v { 1 } else { 2 }; text_colour(w, k); k }
+
+/// Line between two points given as 32-bit pairs. (0x80013d34)
+pub fn line(w: &mut impl Host, a: u32, b: u32, colour: u32) {
+    let p = slot(w);
+    w.w8(p + 3, 3);
+    w.w32(p + 4, colour | 0x4000_0000);
+    for (k, e) in [a, b].into_iter().enumerate() { let v = w.u16(e) | w.u16(e + 4) << 16; w.w32(p + 8 + k as u32 * 4, v); }
+    done(w);
+}
+/// Plain rectangle, given as for `blend_rect`. (0x80013dbc)
+pub fn rect(w: &mut impl Host, colour: u32, r: u32) {
+    let p = slot(w);
+    let (at, size) = (w.r32(r), w.r32(r + 4));
+    w.w8(p + 3, 5);
+    for (k, v) in [colour | 0x2800_0000, at, at.wrapping_add(size & 0xffff), at.wrapping_add(size & 0xffff_0000), at.wrapping_add(size)].into_iter().enumerate() { w.w32(p + 4 + k as u32 * 4, v); }
+    done(w);
+}
+/// Draw a true-colour picture record: x (+2), y, place in video memory (+6, +8), size there (+10, +12), size on screen (+14, +16).
+fn picture_part(w: &mut impl Host, s: u32, part: u32) {
+    let p = slot(w);
+    let (px, py) = (w.i16(s + 6) as u32, w.i16(s + 8) as u32);
+    let page = texture_page(2, 0, px, py);
+    w.w8(p + 3, 9);
+    w.w8(p + 7, 0x2d);
+    w.w16(p + 14, 0);
+    w.w16(p + 22, page as u16);
+    let u = (px & 0x3f) << (2u32.wrapping_sub(page) & 31);
+    let (tw, th) = (w.u16(part), w.u16(part + 2));
+    let (x, y, sw, sh) = (w.r16(s + 2), w.r16(s + 4), w.r16(s + 14), w.r16(s + 16));
+    for k in 0..4u32 {
+        let (right, low) = ((k & 1) as u16, (k >> 1) as u16);
+        let o = p + 8 + k * 8;
+        w.w16(o, x.wrapping_add(right * sw));
+        w.w16(o + 2, y.wrapping_add(low * sh));
+        w.w8(o + 4, u.wrapping_add(right as u32 * tw) as u8);
+        w.w8(o + 5, py.wrapping_add(low as u32 * th) as u8);
+    }
+    done(w);
+}
+/// At its own size. (0x80022d94)
+pub fn picture(w: &mut impl Host, s: u32) { picture_part(w, s, s + 14) }
+/// Stretched. (0x8009c90c in the menus)
+pub fn picture_stretched(w: &mut impl Host, s: u32) { picture_part(w, s, s + 10) }

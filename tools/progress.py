@@ -9,5 +9,6 @@ for w in ('game', 'fend'):
         elif a >= 0x80097f44: f[(w, a)] = int(s)
 done = {int(l, 16) for l in open(f'{r}/docs/checked.txt') if l.strip()} # written by tools/check.sh
 for k in ('exe', 'game', 'fend'): print(k, 'functions', sum(1 for q in f if q[0] == k), 'bytes', sum(v for q, v in f.items() if q[0] == k))
-d = [q for q in f if q[1] in done and q[0] != 'fend']
+# The front end's overlay functions are listed without the top bit.
+d = [q for q in f if (q[1] & 0x1fffffff if q[0] == 'fend' and q[1] >= 0x80097f44 else q[1]) in done]
 print('native and matching the original: %d of %d functions, %d of %d bytes (%.1f%%)' % (len(d), len(f), sum(f[q] for q in d), sum(f.values()), 100*sum(f[q] for q in d)/sum(f.values())))

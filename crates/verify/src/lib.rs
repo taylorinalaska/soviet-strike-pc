@@ -631,6 +631,43 @@ pub const COMMON: &[Native] = natives! {
     0x800444b4 blocks::set_reader(0) false;
     0x80037de4 speech::changed(0 1) false;
     0x80037e94 speech::picture(0) true;
+    0x80051368 strings::by_number(0) true;
+    0x800513b0 strings::at(0 1 2) false;
+    0x80051954 strings::measure(0 1 2 3 4) false;
+    0x800517a0 strings::clear() false;
+    0x80050e54 strings::font(0) false;
+    0x80050e78 strings::drawer(0) false;
+    0x80051020 strings::no_drawer() false;
+    0x80051030 strings::line(0 1 2 3 4) true;
+    0x800511c4 strings::boxed(0 1 2 3) true;
+    0x8005053c strings::start(0) false;
+    0x800505f4 strings::stop() false;
+    0x800507c4 strings::palette(0 1 2) false;
+    0x80050ea8 strings::load_font(0) false;
+    0x80051b48 strings::fix_size(0) false;
+    0x80051b74 strings::finish_sending() false;
+    0x80051ba8 strings::send(0 1) false;
+    0x80051bfc strings::images_to(0 1 2 3 4) false;
+    0x80017390 bindings::hold() true;
+    0x800173a0 bindings::resume() true;
+    0x80018b24 bindings::new_list(0) true;
+    0x800173c4 bindings::controller(0 1) true;
+    0x800174cc bindings::find(0 1) true;
+    0x800175ac bindings::state_at(0 1 2) true;
+    0x8001761c bindings::new_set(0) true;
+    0x80017744 bindings::reset(0) false;
+    0x80017788 bindings::attached(0 1) true;
+    0x800177c8 bindings::attach(0 1) true;
+    0x8001784c bindings::detach(0 1) true;
+    0x80050068 bindings::use_layout(0) true;
+    0x800502a4 bindings::start(0 1) true;
+    0x800503d8 bindings::stop(0) false;
+    0x80013d34 draw::line(0 1 2) false;
+    0x80013dbc draw::rect(0 1) false;
+    0x80022d94 draw::picture(0) false;
+    0x80036204 texture::lock(0) true;
+    0x80036294 texture::unlock(0 1) true;
+    0x80035f54 texture::release(0) false;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -663,6 +700,73 @@ pub const GAME: &[Native] = natives! {
     0x8009b228 ground::slope(0 1 2) true;
     0x8009b34c ground::side_lengths(0 1 2 3 4) false;
     0x8009b714 ground::seen_offset(0 1) true;
+};
+/// Only while the front end's overlay is loaded. Both overlays share their addresses, so these are
+/// listed without the top bit.
+pub const FEND: &[Native] = natives! {
+    0x00098e70 menu::file_entry(0 1) true;
+    0x000983bc menu::new_typed(0 1 2 3 4 5) false;
+    0x000984e4 menu::new_typed_by_number(0 1 2 3 4 5) false;
+    0x0009855c menu::typed_phase(0) true;
+    0x00098568 menu::step_typed(0) false;
+    0x00098650 menu::draw_typed(0) false;
+    0x0009875c menu::show_clip(0 1) false;
+    0x000987f0 menu::step_clips() false;
+    0x00098ec0 menu::load_picture(0 1) false;
+    0x0009b77c menu::load_pictures() false;
+    0x00099094 menu::menu() true;
+    0x000990bc menu::choice() true;
+    0x000990ec menu::page() true;
+    0x00099168 menu::draw_help() false;
+    0x000993c4 menu::draw_brackets() false;
+    0x000999e0 menu::draw_back(0) false;
+    0x00099d34 menu::draw_names() false;
+    0x00099dc8 menu::draw_menus() false;
+    0x00099f4c menu::draw_page() false;
+    0x00099f84 menu::draw_clips() false;
+    0x0009a0b4 menu::draw_badge() false;
+    0x0009a184 menu::draw() false;
+    0x0009a5dc menu::pick(0 1) false;
+    0x0009a6a8 menu::menu_event(0) false;
+    0x0009a7f4 menu::choice_event(0) false;
+    0x0009a910 menu::next_event(0) true;
+    0x0009a974 menu::events() false;
+    0x0009b04c menu::pressed() true;
+    0x0009badc menu::set_state(0) false;
+    0x0009bce4 pages::reveal(0 1) false;
+    0x0009bd18 pages::try_password(0 1 2) true;
+    0x0009bf04 pages::mission_password(0 1) false;
+    0x0009bf54 pages::letter_number(0) true;
+    0x0009bfc8 pages::open_view() false;
+    0x0009c00c pages::draw_view() false;
+    0x0009c12c pages::draw_enter() false;
+    0x0009c3a4 pages::enter_event(0) true;
+    0x0009c738 pages::open_enter() false;
+    0x0009c79c pages::close_enter() false;
+    0x0009c7dc pages::open_weapons() false;
+    0x0009c8c4 pages::close_weapons() false;
+    0x0009ca5c pages::draw_weapons() false;
+    0x0009cd68 pages::weapons_event(0) true;
+    0x0009d05c pages::draw_controls() false;
+    0x0009d5e8 pages::controls_event(0) true;
+    0x0009d794 pages::open_controls() false;
+    0x0009d7d8 pages::close_controls() false;
+    0x0009d918 pages::volume_step(0) true;
+    0x0009d7f0 pages::volume(0) true;
+    0x0009d89c pages::volume_level(0) true;
+    0x0009d948 pages::draw_level(0 1) false;
+    0x0009da74 pages::draw_volume() false;
+    0x0009dbcc pages::volume_event(0) true;
+    0x0009df30 pages::open_volume() false;
+    0x0009df68 pages::close_volume() false;
+    0x0009dfd8 pages::next_item() false;
+    0x0009e1dc pages::play(0) false;
+    0x0009e2f4 pages::open_story() false;
+    0x0009e5f8 pages::draw_story() false;
+    0x0009e980 pages::credit_kind(0) true;
+    0x0009ea50 pages::add_credit(0 1 2) false;
+    0x0009eaac pages::new_credit_group(0) false;
+    0x0009c90c draw::picture_stretched(0) false;
 };
 /// Messages are tables of (key, value) ended by a zero key, sent through a ring buffer and two
 /// work buffers. The value beside the zero key is whatever was on the caller's stack.
@@ -699,7 +803,11 @@ pub const LIBRARY: &[u32] = &[0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x
     // Waits for the decoder, which only an interrupt can end.
     0x80039c58, 0x80039cb4,
     // Disc: find a place in a file, read.
-    0x8001dd78, 0x8001e070];
+    0x8001dd78, 0x8001e070,
+    // Films and recordings: next frame, play a film, start, step and stop a recording.
+    0x800524b0, 0x800540b4, 0x80056884, 0x800568c0, 0x8005660c,
+    // Picture decoder: start, size, decode, stop.
+    0x8003977c, 0x800396c0, 0x80039a5c, 0x800397fc];
 /// Stand in for a library call: do what the game waits for, and hash what it would send.
 pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -707,8 +815,13 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     let (a, b, c) = (m.r[4], m.r[5], m.r[6]);
     // Rectangles may be on the stack, so they count by content.
     match f {
-        0x8005_d780 | 0x8005_d814 | 0x8005_d878 | 0x8005_d8dc => { (m.ram_r32(a), m.ram_r32(a + 4)).hash(&mut h); (b, if matches!(f, 0x8005_d780 | 0x8005_d8dc) { c } else { 0 }).hash(&mut h); }
+        0x8005_d780 | 0x8005_d814 | 0x8005_d878 | 0x8005_d8dc => { (m.ram_r32(a), m.ram_r32(a + 4)).hash(&mut h); (if matches!(f, 0x8005_d878 | 0x8005_d814) { 0 } else { b }, if matches!(f, 0x8005_d780 | 0x8005_d8dc) { c } else { 0 }).hash(&mut h); }
         0x8005_da58 => (a, b).hash(&mut h),
+        0x8005_24b0 | 0x8005_40b4 => (a, b, c).hash(&mut h),
+        0x8005_6884 => (a, b).hash(&mut h),
+        0x8003_96c0 => (a, b).hash(&mut h),
+        0x8003_9a5c => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..3 { m.ram_r32(m.r[29] + 16 + k * 4).hash(&mut h); } }
+        0x8005_68c0 | 0x8005_660c | 0x8003_977c | 0x8003_97fc => {}
         0x8001_dd78 | 0x8001_e070 => (a, b, c).hash(&mut h),
         0x8007_27ac | 0x8007_2828 | 0x8006_145c => (a, b).hash(&mut h),
         0x8006_1498 => (a, b, c, m.r[7]).hash(&mut h),
@@ -718,6 +831,8 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
         _ => a.hash(&mut h),
     }
     match f {
+        // Nothing is read back, so what is read must not depend on where the buffer is.
+        0x8005_d878 => { let size = m.ram_r32(a + 4); for k in 0..((size & 0xffff) * (size >> 16) / 2).min(0x4_0000) { m.write32(b + k * 4 & !3, 0x739c_0001); } }
         0x8007_1758 => m.r[2] = (m.recorded.as_ref().map_or(0, |r| r.len()) as u32 * 7919 + 12345) & 0x7fff,
         0x8003_9c58 | 0x8003_9cb4 => m.r[2] = 1,
         0x8007_2848 | 0x8006_df5c | 0x8006_9b00 => m.r[2] = 0,

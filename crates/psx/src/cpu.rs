@@ -45,21 +45,25 @@ impl Machine {
         self.set(link, pc.wrapping_add(8));
         self.npc = target;
         if let Some(t) = &mut self.trace { *t.entry(target).or_default() += 1; }
-        // Both programs' overlays load at the same place; the first word there is their number.
-        if !self.hooks.is_empty() && (target < 0x8009_7f44 || self.ram_r32(0x8009_7f44) == 5) {
-            if let Some(h) = self.hooks.get(&target).copied() {
+        if !self.hooks.is_empty() {
+            let key = self.hook_key(target);
+            if let Some(h) = self.hooks.get(&key).copied() {
                 // Run the delay slot, then the native replacement, then return to the caller.
                 let ret = pc.wrapping_add(8);
-                self.hook_pending = Some((h, ret, target));
+                self.hook_pending = Some((h, ret, key));
             }
         }
     }
+    /// Both programs' overlays load at the same place; the first word there is their number.
+    /// Functions of the front end's overlay are listed without the top bit (0x0009_7f44 and up).
+    fn hook_key(&self, addr: u32) -> u32 { if addr >= 0x8009_7f44 && self.ram_r32(0x8009_7f44) != 5 { addr & 0x1fff_ffff } else { addr } }
     /// Call a function the way the game would: the native replacement if there is one.
     pub fn call_any(&mut self, addr: u32, args: &[u32]) -> u32 {
-        let native = if self.trial.is_some() && self.recorded.is_none() { None } else { self.hooks.get(&addr).copied() };
+        let key = self.hook_key(addr | 0x8000_0000);
+        let native = if self.trial.is_some() && self.recorded.is_none() { None } else { self.hooks.get(&key).copied() };
         let Some(h) = native else { return self.call_guest(addr, args) };
         for (i, a) in args.iter().take(4).enumerate() { self.r[4 + i] = *a; }
-        self.hook_addr = addr;
+        self.hook_addr = key;
         h(self);
         self.r[2]
     }
@@ -68,12 +72,17 @@ impl Machine {
         let save = (self.pc, self.npc, self.r[31]);
         for (i, a) in args.iter().take(4).enumerate() { self.r[4 + i] = *a; }
         self.r[31] = STOP;
+        let addr = addr | 0x8000_0000;
         self.pc = addr;
         self.npc = addr.wrapping_add(4);
+        self.nested += 1;
+        let mut frame = self.frame;
         while self.pc != STOP && self.fault.is_none() {
             self.step();
+            if self.frame != frame { frame = self.frame; self.between_frames(); }
             if self.trial.is_some_and(|end| self.cyc > end) { self.give_up_if_trial(); }
         }
+        self.nested -= 1;
         self.commit_load();
         (self.pc, self.npc, self.r[31]) = save;
         self.r[2]

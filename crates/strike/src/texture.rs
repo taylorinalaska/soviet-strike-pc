@@ -259,3 +259,41 @@ pub fn picture_ready(w: &mut impl Host) {
 }
 fn next_column(w: &mut impl Host) { let x = w.r16(RECT).wrapping_add(w.r16(COLUMN)); w.w16(RECT, x); }
 fn column(w: &mut impl Host, p: u32) { w.call(LOAD_IMAGE, &[RECT, p]); next_column(w); }
+
+fn class_of(w: &mut impl Host, page: u32) -> u32 { let t = w.r32(0x8007_e330); let k = w.u8(page + 14); w.r32(t + k * 4 + 4) }
+fn count(w: &mut impl Host, a: u32, d: u8) { let v = w.r8(a); w.w8(a, v.wrapping_add(d)); }
+/// Keep a page from being recycled. (0x80036204)
+pub fn lock(w: &mut impl Host, page: u32) -> u32 {
+    let state = w.r8(page + 13);
+    if state & 2 == 0 {
+        let owner = w.r32(page + 20);
+        page_for(w, 0, owner, 0, 0, 0);
+        w.w8(page + 13, state | 2);
+        let class = class_of(w, page);
+        count(w, class + 13, !0);
+        list::remove(w, page);
+    }
+    0
+}
+/// Allow recycling again, soon or late. (0x80036294)
+pub fn unlock(w: &mut impl Host, page: u32, late: u32) -> u32 {
+    let state = w.r8(page + 13);
+    if state & 2 != 0 {
+        w.w8(page + 13, state & !2);
+        let class = class_of(w, page);
+        if late == 0 { list::push_front(w, class, page); count(w, class + 14, 1); } else { list::push_back(w, class, page); }
+        count(w, class + 13, 1);
+    }
+    0
+}
+/// Empty a page. (0x80035f54)
+pub fn release(w: &mut impl Host, page: u32) {
+    let state = w.r8(page + 13);
+    if state & 1 == 0 { return; }
+    evict(w, page);
+    let class = class_of(w, page);
+    if state & 2 == 0 { list::remove(w, page); } else { count(w, class + 13, 1); }
+    list::push_front(w, class, page);
+    if w.r16(page + 18) == w.r16(FRAME) { count(w, class + 14, 1); }
+    w.w8(page + 13, 0);
+}

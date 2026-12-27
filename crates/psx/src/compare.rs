@@ -62,12 +62,12 @@ impl Machine {
 }
 
 /// Everything but memory that a trial run can change.
-struct Regs { r: [u32; 32], hi: u32, lo: u32, pc: u32, npc: u32, ld: (u32, u32), wr: u32, gte: crate::gte::Gte, sr: u32, cyc: u64, armed: Option<(Hook, u32, u32)>, pending: Option<(Hook, u32, u32)> }
+struct Regs { r: [u32; 32], hi: u32, lo: u32, pc: u32, npc: u32, ld: (u32, u32), wr: u32, gte: crate::gte::Gte, sr: u32, cyc: u64, nested: u32, armed: Option<(Hook, u32, u32)>, pending: Option<(Hook, u32, u32)> }
 impl Regs {
-    fn take(m: &Machine) -> Regs { Regs { r: m.r, hi: m.hi, lo: m.lo, pc: m.pc, npc: m.npc, ld: m.ld, wr: m.wr, gte: m.gte.clone(), sr: m.sr, cyc: m.cyc, armed: m.hook_armed, pending: m.hook_pending } }
+    fn take(m: &Machine) -> Regs { Regs { r: m.r, hi: m.hi, lo: m.lo, pc: m.pc, npc: m.npc, ld: m.ld, wr: m.wr, gte: m.gte.clone(), sr: m.sr, cyc: m.cyc, nested: m.nested, armed: m.hook_armed, pending: m.hook_pending } }
     fn put(&self, m: &mut Machine) {
         (m.r, m.hi, m.lo, m.pc, m.npc, m.ld, m.wr) = (self.r, self.hi, self.lo, self.pc, self.npc, self.ld, self.wr);
-        (m.gte, m.sr, m.cyc, m.hook_armed, m.hook_pending) = (self.gte.clone(), self.sr, self.cyc, self.armed, self.pending);
+        (m.gte, m.sr, m.cyc, m.nested, m.hook_armed, m.hook_pending) = (self.gte.clone(), self.sr, self.cyc, self.nested, self.armed, self.pending);
     }
 }
 struct GaveUp;
@@ -177,6 +177,7 @@ fn check(m: &mut Machine) {
             m.journal = outer.map(|mut o| { o.extend(j2); o });
         }
     }
+    if m.fault.is_some() { return; } // stopped in the middle
     let r = before.r;
     STATS.with(|s| {
         let mut s = s.borrow_mut(); let s = s.get_mut(&addr).unwrap();

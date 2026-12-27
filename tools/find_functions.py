@@ -15,7 +15,8 @@ def looks(a):  # straight-line validity up to the first jr ra
         if w == 0x03e00008: return True
         a += 4
     return False
-jal = {0x80000000 | (w & 0x3ffffff) << 2 for w in W if w >> 26 == 3}
+# The main program calls into both overlays; such calls only count where the overlay itself agrees.
+jal = {0x80000000 | (w & 0x3ffffff) << 2 for i, w in enumerate(W) if w >> 26 == 3 and (B + i * 4 >= OV or 0x80000000 | (w & 0x3ffffff) << 2 < OV)} | ({0x800a18d8} if 'fend' in sys.argv[1] else set())
 s = {a for a in jal if code(a) and looks(a)}
 for p in sys.argv[3:]: s |= {a for a in (int(l.split()[0], 16) for l in open(p)) if code(a)}
 n0 = len(s); s.add(0x8005b62c)

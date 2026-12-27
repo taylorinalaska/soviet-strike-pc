@@ -35,8 +35,10 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 
 ## Porting a function
 1. Write it in `crates/strike` as plain Rust, with the original address in its doc comment.
-2. Add a table line in `crates/verify/src/lib.rs` (address, module::function(argument numbers), is the result checked) and a name in docs/symbols.tsv.
-3. Run `bash tools/check.sh` (about six minutes). It plays 18 stretches (mission 1: start, flying, fighting, crash, last life, crate pickup,
+2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/verify/src/lib.rs` (address, module::function(argument numbers),
+   is the result checked) and the names to docs/symbols.tsv. Both overlays share their addresses, so the front end's functions are listed
+   without the top bit (0009xxxx); its modules are named in `FEND` in that script.
+3. Run `bash tools/check.sh` (about seven minutes). It plays 23 stretches (five tours of the front end's menus; mission 1: start, flying, fighting, crash, last life, crate pickup,
    people pickup and landing, two raids; title; missions 2 to 5: a raid and a pickup each) and compares every call. Done means compared and never different; it writes docs/checked.txt.
 4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
@@ -60,6 +62,11 @@ the harness's return address, and the unused word after a message table's end ma
 - [ ] PC features: resolutions, widescreen, settings, key binding
 - [ ] Later: mods, editor
 
+## Notes on the harness
+- Native code may call original code that waits for a button over many frames. `Machine::between` therefore runs between frames even
+  inside such calls (input, picture, sound); `Machine::nested` tells how deep. A state can only be saved at depth 0.
+- decomp/fend was made again with only the front end's own function starts; before, mission addresses cut its functions apart.
+
 ## Known gaps in the reference machine
 - Sound interpolation table is computed, not the hardware's exact one. Timing is approximate, not cycle exact.
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
@@ -69,8 +76,12 @@ the harness's return address, and the unused word after a message table's end ma
   sum to tools/coverage.py. Left in the mission game among what ran: disc reading (8001c054 to 8001e070), the frame flip
   (80011a40), waits for the video decoder, speech and captions (80022b1c to 80023e10, 80037ef0, 80038000, 80042414), sound
   bank loading (8004ee7c to 8004f448), 80051368, 80042618. Most are tied to the console and will be replaced, not translated.
-- Then the front end, and mission code that no stretch reaches yet (finishing a mission, events that change routes and weapons).
-- 37 native functions never ran in the tests; check.sh lists them first. They are not counted as done.
+- Front end: the menus, passwords, weapons, controls, volume and story pages are native (menu.rs, pages.rs, strings.rs, bindings.rs).
+  Left: main loop 8009b088, start and stop 8009b6bc, 8009b81c, 8009b9f4, films in the windows 80098a18 and 80098b1c, credits 8009eb0c
+  to 8009f638, memory card pages 800a0240 to 800a11e0 and 800a1b24 to 800a3d2c, title 800a1574 and 800a18d8.
+  `python -I tools/left.py fend 80097f44 800b0000 <trace.tsv>...` lists what ran and is not native.
+- Then mission code that no stretch reaches yet (finishing a mission, events that change routes and weapons).
+- 43 native functions never ran in the tests; check.sh lists them first. They are not counted as done.
 - A result dropped by native code does not show in the comparison, because during a trial calls go to the original. Return
   values are compared for every function that has one; keep it that way (`true` in the tables of crates/verify/src/lib.rs).
 - Calls to the sound library, video decoder, disc and random numbers are recorded, not run, during a comparison. What they
@@ -79,4 +90,4 @@ the harness's return address, and the unused word after a message table's end ma
   set (8004a044). It was 0 the four times this was seen, so the port uses 0, and the machine puts 0 there while comparing.
 - Timing: the outcome of a fight depends on the exact frame rate. In the same raid the original alone ends with 525 to 810
   armour when the machine runs at 30 to 100 percent of the normal time per instruction (`PACE`), and native play with 466 to 736.
-- Not tested: finishing any mission, letting passengers off, saves, endings, native code in the front end's menus.
+- Not tested: finishing any mission, letting passengers off, saves, endings, starting a mission from native menus, the front end's load and save pages with a working card.

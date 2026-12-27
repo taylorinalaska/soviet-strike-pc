@@ -19,6 +19,8 @@ fn blank_card() -> Vec<u8> {
     let (a, b) = c.split_at_mut(63 * 128); b[..128].copy_from_slice(&a[..128]);
     c
 }
+/// Stops the machine when the window closes, even inside a call from native code.
+const CLOSED: &str = "closed";
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let opt = |n: &str| a.iter().position(|x| x == n).and_then(|i| a.get(i + 1)).cloned();
@@ -31,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(root.join("saves"))?;
     m.bios.cards[0] = Some(fs::read(&card).ok().filter(|c| c.len() == 128 * 1024).unwrap_or_else(blank_card));
     if let Some(s) = opt("--state") { m.load(&fs::read(s)?)?; }
-    if a.iter().any(|x| x == "--native") { m.install(verify::COMMON); }
+    if a.iter().any(|x| x == "--native") { m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
 
     let mut win = Window::new("Soviet Strike (development build)", 960, 720, WindowOptions { resize: true, scale: Scale::X1, scale_mode: ScaleMode::AspectRatioStretch, ..Default::default() })?;
     let ring: Arc<Mutex<VecDeque<[i16; 2]>>> = Default::default();
@@ -40,15 +42,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let frame = Duration::from_secs_f64(psx::LINES as f64 * psx::LINE_CYC as f64 / psx::CPU_HZ as f64);
     let quick = root.join("saves/quick.st");
     let (mut next, mut shown, t0) = (Instant::now(), 0u64, Instant::now());
-    while win.is_open() && !win.is_key_down(Key::Escape) && limit.is_none_or(|n| shown < n) {
-        let mut b = 0u16;
-        for (k, v) in KEYS { if win.is_key_down(k) { b |= v; } }
-        if let Some(g) = &mut pads { while g.next_event().is_some() {} for (_, p) in g.gamepads() { b |= gamepad(&p); } }
-        m.pad[0] = b;
-        if win.is_key_pressed(Key::F5, minifb::KeyRepeat::No) { fs::write(&quick, m.save())?; }
-        if win.is_key_pressed(Key::F9, minifb::KeyRepeat::No) { if let Ok(s) = fs::read(&quick) { m.load(&s)?; } }
-        m.run_frame();
-        if let Some(f) = &m.fault { return Err(format!("the game stopped: {f}").into()); }
+    let count = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = count.clone();
+    let mut each = move |m: &mut Machine| -> Result<bool, Box<dyn std::error::Error>> {
         { let mut r = ring.lock().unwrap(); if r.len() < 8192 { r.extend(m.audio.drain(..)); } else { m.audio.clear(); } }
         if std::mem::take(&mut m.bios.card_dirty) { if let Some(c) = &m.bios.cards[0] { fs::write(&card, c)?; } }
         let (w, h, d) = m.gpu.picture();
@@ -59,11 +55,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for y in 0..h.min(ch) { for x in 0..w { let o = (y * w + x) * 3; px[(y + oy) * cw + x + ox] = (d[o] as u32) << 16 | (d[o + 1] as u32) << 8 | d[o + 2] as u32; } }
         win.update_with_buffer(&px, cw, ch)?;
         shown += 1;
+        counted.set(shown);
         next += frame;
         let now = Instant::now();
         if next > now { std::thread::sleep(next - now); } else if now - next > Duration::from_millis(100) { next = now; }
-    }
-    if limit.is_some() { println!("{shown} frames in {:.2?}, {:.1} per second", t0.elapsed(), shown as f64 / t0.elapsed().as_secs_f64()); }
+        let mut b = 0u16;
+        for (k, v) in KEYS { if win.is_key_down(k) { b |= v; } }
+        if let Some(g) = &mut pads { while g.next_event().is_some() {} for (_, p) in g.gamepads() { b |= gamepad(&p); } }
+        m.pad[0] = b;
+        if m.nested == 0 {
+            if win.is_key_pressed(Key::F5, minifb::KeyRepeat::No) { fs::write(&quick, m.save())?; }
+            if win.is_key_pressed(Key::F9, minifb::KeyRepeat::No) { if let Ok(s) = fs::read(&quick) { m.load(&s)?; } }
+        }
+        Ok(win.is_open() && !win.is_key_down(Key::Escape) && limit.is_none_or(|n| shown < n))
+    };
+    m.between = Some(Box::new(move |m| match each(m) {
+        Ok(true) => {}
+        Ok(false) => { m.fault.get_or_insert(CLOSED.into()); }
+        Err(e) => { m.fault.get_or_insert(e.to_string()); }
+    }));
+    while m.fault.is_none() { m.run_frame(); }
+    if m.fault.as_deref() != Some(CLOSED) { return Err(format!("the game stopped: {}", m.fault.unwrap()).into()); }
+    if limit.is_some() { let n = count.get(); println!("{n} frames in {:.2?}, {:.1} per second", t0.elapsed(), n as f64 / t0.elapsed().as_secs_f64()); }
     Ok(())
 }
 fn gamepad(p: &gilrs::Gamepad) -> u16 {
