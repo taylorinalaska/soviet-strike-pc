@@ -34,8 +34,8 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 ## Porting a function
 1. Write it in `crates/strike` as plain Rust, with the original address in its doc comment.
 2. Add a table line in `crates/verify/src/lib.rs` (address, module::function(argument numbers), is the result checked) and a name in docs/symbols.tsv.
-3. Run `bash tools/check.sh` (about a minute). It plays eight stretches (start, flying, fighting, crash, last life, crate pickup,
-   people pickup and landing, title) and compares every call. Done means compared and never different; it writes docs/checked.txt.
+3. Run `bash tools/check.sh` (about a minute and a half). It plays ten stretches (start, flying, fighting, crash, last life, crate pickup,
+   people pickup and landing, two raids, title) and compares every call. Done means compared and never different; it writes docs/checked.txt.
 4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
 5. Also play it with `NATIVE=use` and compare pictures.
@@ -63,9 +63,11 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Ground drawing, choice of visible
-  objects, object updates, following camera and map streaming decisions are native. Biggest per-frame parts left:
-  displays (800376b0, 800374ac, 80038570, 80038828), effect sequences (80041b9c), mission scripts (8002af3c, 80028d68, 80028ec0),
-  weapons (8004c154), people and vehicle logic, sound commands (80024dcc, 8002534c, 80026b5c), ground texture decoding
-  (80039988, 80039d04, 8004b290), frame flip (80011a40), then the front end.
-- Not compared yet: plain_colour, blocked, detach (never called in the tests); letting passengers off; missions 2 to 5.
+- `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Native in the mission game: ground,
+  visible objects, object updates, camera, map streaming decisions, displays, effect sequences, timers and areas, tension
+  level, and the entry point of sound commands. Biggest parts left: mission actions (8002af3c and what it calls), weapons
+  (8004c154, 8004a930, 80024348), people and vehicle logic, the sound update (80024bf4, 8002534c, 80026b5c, 8002703c, 800576e8),
+  ground texture decoding (80039988, 80039d04, 8004b290), alert zones (8004d520), map block loading (800433a8), frame flip
+  (80011a40), then the front end.
+- Not compared yet: calm_music, blocked, detach (never called in the tests); letting passengers off; missions 2 to 5.
+- Compared only a handful of times: sequences placed by length and angles, next_caller, take_last_part, queue.

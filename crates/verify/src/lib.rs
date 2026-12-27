@@ -42,6 +42,12 @@ fn args(m: &mut Machine) -> [u32; 12] { let sp = m.r[29]; std::array::from_fn(|k
 // Pure functions take and return plain values, so these write the results where the original does.
 mod pure {
     use super::*;
+    /// Options follow the command as further arguments, so they start at the caller's second slot.
+    pub fn command(w: &mut impl Host, what: u32, a: u32, b: u32, c: u32) -> u32 {
+        let sp = w.push(0);
+        for (k, v) in [a, b, c].into_iter().enumerate() { w.w32(sp + 4 + k as u32 * 4, v); }
+        sound::command(w, what, sp + 4)
+    }
     pub fn sin_cos(w: &mut impl Host, v: u32, s: u32, c: u32) { let r = w.tables().sin_cos(v); w.set(s, r.0); w.set(c, r.1); }
     pub fn rotate(w: &mut impl Host, v: u32, x: u32, y: u32) { let p = (w.i32(x), w.i32(y)); let r = w.tables().rotate(v, p.0, p.1); w.set(x, r.0); w.set(y, r.1); }
     pub fn line_side(w: &mut impl Host, x: i32, y: i32, ox: i32, oy: i32, a: u32) -> i32 { w.tables().line_side(x, y, ox, oy, a) }
@@ -314,6 +320,42 @@ pub const COMMON: &[Native] = natives! {
     0x800440a8 view::stream(0 1 2) true;
     0x80036328 view::new_texture_frame() false;
     0x800450d0 ground::prepare_textures() false;
+    0x800198ec sequence::random_below(0) true;
+    0x8001a008 sequence::set_length(0 1) false;
+    0x8001b070 sequence::from_polar(0 1 2 3) false;
+    0x80042210 sequence::begin(0 1 2 3 4) true;
+    0x800422cc sequence::run_all() false;
+    0x80041b9c sequence::run(0) true;
+    0x8003aee8 object::attach_point_3(0 1 2 3 4) true;
+    0x80028d68 timer::tick() false;
+    0x80028e68 timer::calm_music() false;
+    0x80028ec0 timer::count_down() false;
+    0x8002b148 timer::run_events(0 1 2 3 4) true;
+    0x8002af60 timer::run_events_at(0 1 2 3 4 5) true;
+    0x8004d3cc timer::check_areas() false;
+    0x8004d86c timer::check_area(0) false;
+    0x8004da40 timer::crossed(0 1 2) true;
+    0x8004d314 timer::check_zones() false;
+    0x800465b0 timer::clear_highlights() false;
+    0x800465d8 timer::visit_all(0) false;
+    0x80013424 tension::measure() false;
+    0x80038564 tension::reset() false;
+    0x80038570 tension::add_threat(0) true;
+    0x80038828 tension::report() false;
+    0x800134ac tension::place_listener() false;
+    0x80038240 panel::face(0) true;
+    0x80050720 panel::number(0 1 2) true;
+    0x80050638 panel::text_right(0 1 2) false;
+    0x80051438 panel::named_text(0 1 2) false;
+    0x80037470 panel::compass_box() false;
+    0x800374ac panel::compass() false;
+    0x800376b0 panel::draw() false;
+    0x80038170 panel::next_caller() false;
+    0x80038284 panel::sprite(0 1 2) false;
+    0x80024dcc pure::command(0 1 2 3) true;
+    0x800266a0 sound::playing(0) true;
+    0x80026658 sound::new_playing() true;
+    0x8004e0d8 sound::volumes(0 1 2) true;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {

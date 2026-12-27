@@ -427,21 +427,23 @@ pub fn wrap16(_: &mut impl Host, v: u32) -> i32 { let v = v as i8; (if v < 0 { v
 
 /// Attachment point `k` of an object's model, with two directions. (0x8003aa9c)
 ///
-/// Points come in two groups; the second has one direction only. (0x8003ace8)
-pub fn attach_point(w: &mut impl Host, o: u32, k: u32, at: u32, way: u32, side: u32) -> bool { attach(w, o, k, [at, way, side], false) }
-pub fn attach_point_2(w: &mut impl Host, o: u32, k: u32, at: u32, way: u32, side: u32) -> bool { attach(w, o, k, [at, way, side], true) }
-fn attach(w: &mut impl Host, o: u32, k: u32, out: [u32; 3], second: bool) -> bool {
+/// Points come in groups; only the first has the second direction. (0x8003ace8)
+pub fn attach_point(w: &mut impl Host, o: u32, k: u32, at: u32, way: u32, side: u32) -> bool { attach(w, o, k, [at, way, side], 0) }
+pub fn attach_point_2(w: &mut impl Host, o: u32, k: u32, at: u32, way: u32, side: u32) -> bool { attach(w, o, k, [at, way, side], 1) }
+/// A third group, used by effects. (0x8003aee8)
+pub fn attach_point_3(w: &mut impl Host, o: u32, k: u32, at: u32, way: u32, side: u32) -> bool { attach(w, o, k, [at, way, side], 2) }
+fn attach(w: &mut impl Host, o: u32, k: u32, out: [u32; 3], group: u32) -> bool {
     let m = model(w, o);
     let t = if m == 0 { 0 } else { w.r32(m + 0x3c) };
     let mut v = [[0; 3]; 3];
     let mut found = false;
     if t != 0 {
-        let first = w.u8(t + 1);
-        let n = if second { w.u8(t + 2).wrapping_sub(first) } else { first };
+        let first = if group == 0 { 0 } else { w.u8(t + group) };
+        let n = w.u8(t + group + 1).wrapping_sub(first);
         if k < n {
             found = true;
-            let e = t + 4 + (if second { k + first } else { k }) * 4;
-            for i in 0..if second { 2 } else { 3 } {
+            let e = t + 4 + (k + first) * 4;
+            for i in 0..if group == 0 { 3 } else { 2 } {
                 let (list, shift) = if i == 0 { (0x28, 8) } else { (0x2c, 2) };
                 let p = w.r32(m + list) + w.u8(e + i) * 8 + 4;
                 v[i as usize] = [0, 2, 4].map(|c| w.i16(p + c) << shift);
