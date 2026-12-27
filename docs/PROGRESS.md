@@ -127,7 +127,7 @@ the harness's return address, and the unused word after a message table's end ma
 - [ ] Verification over all missions
 - [x] Game runs without the reference machine (`pc` crate)
 - [ ] PC features: resolutions, widescreen, settings, key binding
-- [ ] Later: mods, editor
+- [ ] Next: menus, mod system and first mods (list in docs/TODO.md); later the editor
 
 ## Notes on the harness
 - Native code may call original code that waits for a button over many frames. `Machine::between` therefore runs between frames even
