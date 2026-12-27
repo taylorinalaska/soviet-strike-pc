@@ -26,6 +26,7 @@ fn library(m: &mut Machine) {
     let a = [m.r[4], m.r[5], m.r[6], m.r[7]];
     m.r[2] = 0;
     let hash = LIBRARY.with(|l| l.get()).map_or(0, |f| f(m, addr));
+    if m.recorded.as_ref().unwrap().len() > 100_000 { m.give_up_if_trial(); } // waits for something only an interrupt can end
     m.recorded.as_mut().unwrap().push((addr, a, hash));
 }
 

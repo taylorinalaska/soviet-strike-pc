@@ -38,7 +38,7 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/verify/src/lib.rs` (address, module::function(argument numbers),
    is the result checked) and the names to docs/symbols.tsv. Both overlays share their addresses, so the front end's functions are listed
    without the top bit (0009xxxx); its modules are named in `FEND` in that script.
-3. Run `bash tools/check.sh` (about seven minutes). It plays 32 stretches (fourteen tours of the front end, with four kinds of memory card; mission 1: start, flying, fighting, crash, last life, crate pickup,
+3. Run `bash tools/check.sh` (about ten minutes). It plays 38 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
    people pickup and landing, two raids; title; missions 2 to 5: a raid and a pickup each) and compares every call. Done means compared and never different; it writes docs/checked.txt.
 4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
@@ -78,15 +78,18 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- List what ran and is not ported: run the stretches of tools/check.sh with `TRACE=1`, add up their trace.tsv files, and give the
-  sum to tools/coverage.py. Left in the mission game among what ran: disc reading (8001c054 to 8001e070), the frame flip
-  (80011a40), waits for the video decoder, speech and captions (80022b1c to 80023e10, 80037ef0, 80038000, 80042414), sound
-  bank loading (8004ee7c to 8004f448), 80051368, 80042618. Most are tied to the console and will be replaced, not translated.
+- Still original in the mission game: disc and file reading (8001b584 to 8001ece0), pad and memory card start-up (8001f3f4 to 800200bc),
+  the video decoder and its film players (8003956c to 80039cb4, 80051d50 to 800569d4), setting up textures and light tables
+  (80014cb4, 80035418), and the sound driver (8002483c, 800249b0, 8004dac0 to 80050040, 80056b70 to 8005a71c).
+  Most are tied to the console and will be replaced, not translated.
+- `python -I tools/unused.py` lists functions that nothing refers to (a profiler for the developers' PC and leftovers). They are
+  left out of the count.
+- The pause screen is native. Real crew calls were not met in play; they were forced by setting the caller (8007e0c4).
 - Front end: native except the memory card program (800a1b24 to 800a3d2c), which PC save files will replace, and the credits' disc
   music (8009e6c8, 8009e76c, 8009e800). `run`, `start`, `stop`, the load and save pages and others in docs/played.txt wait for buttons
   or read files, so they cannot be compared call by call; they were checked by playing both versions and comparing pictures.
 - Then mission code that no stretch reaches yet (finishing a mission, events that change routes and weapons).
-- 43 native functions never ran in the tests; check.sh lists them first. They are not counted as done.
+- Native functions that never ran in the tests are listed first by check.sh. They are not counted as done.
 - A result dropped by native code does not show in the comparison, because during a trial calls go to the original. Return
   values are compared for every function that has one; keep it that way (`true` in the tables of crates/verify/src/lib.rs).
 - Calls to the sound library, video decoder, disc and random numbers are recorded, not run, during a comparison. What they

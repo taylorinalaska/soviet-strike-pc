@@ -76,3 +76,22 @@ One memory card file, BASLUS-00061SVTSTRKE, 0x700 bytes, read and written whole 
 ## Credits (Credits.idf)
 A text file with numbered lines. An empty line or a name is a line of its group; a line ending in `:` is a group's title; a line in
 capitals only (spaces allowed) starts a new screen. The last screen is centred.
+
+## Archives (.IDF) and the pause screen's files
+A tagged file with two chunks: `IDLT` (+8 count, +12 place and size of each entry, 8 bytes each) and `IDat` (the data; places count
+from +8). Read by crates/strike/src/archive.rs. A level named XXXX has:
+- `XXXXMENU.MFD`: chunks `Item`, each one entry of the pause screen: +8 tab (0 missions, 1 enemies, 2 assets, 3 intel, 4 crew calls),
+  which is also the shape of its mark. The entry starts at that same byte and is 0x60 bytes: +0 tab, +1 colour, +2 title, +4 title in
+  the list, +6 text at the right, +8 when it is open (`None`, `CD06`, `PRVM`, or `MI01`.. for a message that must have been given),
+  +12 number of the group of objects to mark (-1 none, -2 question marks), +16 what moves it to the next stage (`None`, `prvm`, `DDP2`),
+  +20 number of stages, +24 stages of 0x24 bytes: +0 text, +2 film name (as a text), +4 picture less one, +6 number of facts,
+  +8 facts (left and right text, two bytes each). Tags are stored as little-endian words, so they read backwards in a hex editor.
+- `XXXXTEXT.IDF`: the texts, ended by 0. `XXXXGRFX.IDF`: the pictures, in the video decoder's format. `SMFDGRFX.IDF`: the buttons.
+XXXX is BLAC, CRIM, DRAC, KHYB or KREM. The game always copies 0x60 bytes per entry, also from chunks that are shorter.
+
+## Level files: chunks
+Order of the readers in the table at 0x80075134, all in crates/strike/src/level.rs. `VERS` comes first.
+WRLD names of the other files; TERN ground; RCNT, PRXA, PROX zones and what happens in them; PATH, PPNT, PNDP, PNOD routes, their points and
+junctions; ZOBJ objects that count for a zone; ALRT, WHEN events; CCNT counters; SEQN sequences; TIMR countdowns; MVAR mission variables;
+OTYP kinds of object; OBJT placed objects (0x24 bytes each); LIGT light; WTYP weapons; PTWP, WEAP weapons carried; PYSQ, PYKF camera
+moves; IOLH, IOLI groups of objects and their members. The meaning of single fields is in the comments there, where it is known.

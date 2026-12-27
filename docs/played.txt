@@ -43,3 +43,7 @@
 80023998 open_common
 80023ab4 open_level
 80042624 open an archive
+80025d58 load the sound of a mission
+80025e54 close the sound
+80035094 load a level's page of small pictures
+800418c0 load the fire pictures
