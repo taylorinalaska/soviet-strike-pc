@@ -16,6 +16,7 @@ pub mod object;
 pub mod pad;
 pub mod song;
 pub mod sweep;
+pub mod blocks;
 pub mod camera;
 pub mod flight;
 pub mod action;

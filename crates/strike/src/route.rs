@@ -198,3 +198,101 @@ pub fn travel(w: &mut impl Host, o: u32, drive: u32) {
     }
     clear_wait(w, o, 0x20);
 }
+
+const NEAREST: u32 = 0x8007_e100;
+/// Last leader of a formation that joined a route.
+const LEADER: u32 = 0x8007_e104;
+/// Put an object on a route, if it is on none. The message holds bits (+1) and the route (+2). (0x8003dae0)
+pub fn take(w: &mut impl Host, o: u32, m: u32) {
+    let now = w.r32(o + 0x60);
+    if now != 0 && now != NO_ROUTE && w.r16(o + 0x64) != 0xffff { return; }
+    let f = w.r16(o + 0x66) | w.r8(m + 1) as u16;
+    w.w16(o + 0x66, f);
+    let number = w.u16(m + 2);
+    let route = crate::junction::join(w, o, number);
+    w.w32(o + 0x60, route);
+    if route == 0 || route == NO_ROUTE { return; }
+    w.w16(o + 0x64, 0);
+    next_step(w, o);
+    w.w16(o + 0x64, 0);
+    let route = w.r32(o + 0x60);
+    w.call(0x8002_9da4, &[route, 0, o + 0x70, o + 0x72]);
+    let (x, z) = (w.i16(o + 0x70), w.i16(o + 0x72));
+    let d = motion::waypoint_distance(w, o + POS, x, z);
+    w.set(o + 0x68, d);
+    if w.r8(o + 0x76) != 0 {
+        w.w32(NEAREST, 0x4_0000);
+        let (x, z) = (w.i32(o + POS), w.i32(o + POS + 8));
+        crate::sweep::visit_near(w, x, z, 0x4_0000, 0x8003_e8b8, o, 0x8003_e960, o, 0);
+    }
+    let f = w.r16(o + 0x66);
+    if f & 8 != 0 { w.w32(LEADER, o); return; }
+    if f & 4 == 0 { return; }
+    let first = w.r32(LEADER);
+    if first == 0 || w.r32(first + 0x60) != w.r32(o + 0x60) { w.w16(o + 0x66, f & 0xfffb); return; }
+    // Take the place behind the leader.
+    let next = w.r32(first + 0x80);
+    w.w32(o + 0x7c, first);
+    w.w32(o + 0x80, next);
+    if next != 0 { w.w32(next + 0x7c, o); }
+    w.w32(first + 0x80, o);
+    let (a, b) = (w.vec(first + POS), w.vec(o + POS));
+    let turn = w.i16(first + ANGLE + 2) as u32;
+    let (x, z) = w.tables().rotate(turn, a[0].wrapping_sub(b[0]), a[2].wrapping_sub(b[2]));
+    w.w8(o + 0x78, (x >> 12) as u8);
+    w.w8(o + 0x79, (z >> 12) as u8);
+    keep_place(w, o);
+}
+/// The nearest building so far, to stand on. (0x8003e8b8)
+pub fn is_nearest(w: &mut impl Host, o: u32, me: u32) -> bool {
+    let k = w.r32(o + KIND);
+    if w.r32(k) != u32::from_be_bytes(*b"STAT") { return false; }
+    let (a, b) = (w.vec(me + POS), w.vec(o + POS));
+    let d = motion::rough(a, b);
+    let nearer = d < w.i32(NEAREST);
+    if nearer { w.set(NEAREST, d); }
+    nearer
+}
+/// (0x8003e960)
+pub fn stand_on(w: &mut impl Host, on: u32, o: u32) -> u32 {
+    let y = w.i32(on + POS + 4);
+    let high = object::size(w, on, 2);
+    if w.r32(on + object::FLAGS) & 0x40_0000 == 0 { let f = w.r16(o + 0x66); w.w16(o + 0x66, f | 0x40); let id = w.r32(on + ID); w.w32(o + 0x6c, id); }
+    w.set(o + POS + 4, high.wrapping_mul(2).wrapping_add(y));
+    0
+}
+/// Shift the next waypoint sideways to keep a place in a formation. (0x8003e5c8)
+pub fn keep_place(w: &mut impl Host, o: u32) {
+    use crate::{junction, math};
+    let most = { let k = w.u8(o + 0x75); w.i32(0x8007_5ed0 + k * 4) };
+    if most == 0 { return; }
+    let (x, z) = (w.i16(o + 0x70), w.i16(o + 0x72));
+    let heading = motion::waypoint_heading(w, o + POS, x, z);
+    let (route, step) = (w.r32(o + 0x60), w.u16(o + 0x64));
+    let r = w.push(0x58);
+    let (px, pz) = (r + 0x28, r + 0x2a);
+    let point = |w: &mut _, step: u32| { junction::waypoint(w, route, step, px, pz); (Host::u16(w, px) as i32, Host::u16(w, pz) as i32) };
+    let after = junction::step_after(w, route, step);
+    let (nx, nz) = point(w, after);
+    let way = motion::direction(z - nz, x - nx);
+    let side = w.i8(o + 0x78);
+    let side = if most < side { most } else { side.max(-most) };
+    let bend = way.wrapping_add(0x80).wrapping_mul(0x10_0000).wrapping_sub(heading) as u32;
+    let middle = heading.wrapping_sub((HALF_TURN - (bend & 0x7ff_ffff) as i32) / 2) >> 16;
+    let (s, c) = w.tables().sin_cos(middle as u32);
+    let (s, c) = (math::mul(s, side << 12) >> 12, math::mul(c, side << 12) >> 12);
+    let (x, z) = if bend & 0xfff_ffff < 0x800_0000 { (x + s, z + c) } else { (x - c, z + s) };
+    w.w16(o + 0x70, x as u16);
+    w.w16(o + 0x72, z as u16);
+    // How much longer this way is than along the route.
+    let here = { let p = w.vec(o + POS); (p[0], p[2]) };
+    let before = junction::step_before(w, route, step);
+    let from = if before == 0xffff { here } else { let p = point(w, before); (p.0 << 12, p.1 << 12) };
+    let to = point(w, step);
+    w.pop(0x58);
+    let long = |a: (i32, i32), b: (i32, i32)| { let (x, z) = (b.0.wrapping_sub(a.0), b.1.wrapping_sub(a.1)); math::sqrt(math::mul(x, x).wrapping_add(math::mul(z, z)) as u32) as i32 };
+    let along = long(from, (to.0 << 12, to.1 << 12));
+    let (x, z) = (w.i16(o + 0x70), w.i16(o + 0x72));
+    let own = long(here, (x << 12, z << 12));
+    w.w16(o + 0x7a, (own >> 12).wrapping_sub(along >> 12) as u16);
+}

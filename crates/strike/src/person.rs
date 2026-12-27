@@ -288,3 +288,75 @@ fn fall(w: &mut impl Host, o: u32, dt: i32) {
     for at in [0x70, 0x72] { let v = w.i16(o + at); if v >= 0x40 { w.w16(o + at, (v - 0x40) as u16); } else if v < -0x3f { w.w16(o + at, (v + 0x40) as u16); } }
     w.call(0x8001_2054, &[a, FALLING]);
 }
+/// Sequence that a kind of thing starts when it is destroyed, plus one. (0x800278a8)
+pub fn last_sequence(w: &mut impl Host, look: u32, part: i32) -> u32 {
+    let k = w.r32(look);
+    let t = w.r32(0x8008_87f4);
+    let first = w.u16(t.wrapping_add(k * 2)) as i32;
+    let t = w.r32(0x8008_87fc);
+    w.u8(t.wrapping_add((first + part) as u32 * 24) + 0x21)
+}
+/// A person is told something. (0x80033960)
+pub fn message(w: &mut impl Host, o: u32, way: u32, m: u32, by: u32) -> u32 {
+    use crate::{junction, sequence, weapon};
+    let a = o + ANIMATION;
+    let what = w.r8(m);
+    let data = w.r32(o + DATA);
+    let (first, count, occasions) = (w.u16(data + 10), w.i16(data + 8) as u32, w.r32(data + 4));
+    match what & 0x7f {
+        2 if w.i16(m + 2) == 1 => {
+            play(w, a, STAND);
+            play_next(w, a, REPEAT);
+            let route = w.r32(o + 0x60);
+            junction::leave(w, o, route);
+            return 0;
+        }
+        9 => { let route = w.r32(o + 0x60); junction::leave(w, o, route); }
+        10 => {
+            // Killed: thrown into the air.
+            if w.r32(o + FLAGS) & 0x10_0000 != 0 || w.r32(o + 0xb4) == FALLING { return 0; }
+            w.bits(o + FLAGS, 0, 0x4400_0000);
+            w.w32(o + 0x60, NO_ROUTE);
+            for at in [0x70, 0x72] { let v = list::random(w) & 0xffff; w.w16(o + at, (v >> 4) as u16); }
+            w.w8(o + 0x74, 15);
+            play_next(w, a, FALLING);
+            if count != 0 && occasions >> (what & 31) & 1 != 0 { let id = w.r32(o + ID); w.call(0x8002_b148, &[by, id, first, count, 10]); }
+            let cry = match list::random(w) as u16 { 0xaaab.. => 14, 0x5556.. => 15, _ => 20 };
+            let (x, z) = (w.r32(o + POS), w.r32(o + POS + 8));
+            w.call(crate::player::SOUND, &[0x14, 8, cry, 15, x, 16, z, 0]);
+            play_next(w, a, FALLING);
+            let (look, part) = (w.r32(o + DATA), w.i16(o + NUMBER));
+            let k = last_sequence(w, look, part);
+            if k != 0 { let id = w.r32(o + ID); sequence::begin(w, id, o + POS, 0, 0, k - 1); }
+            return 0;
+        }
+        0x15 => {
+            let name = w.u16(m + 2);
+            if !play(w, a, name) { return 0; }
+            if w.r32(o + 0xb4) != FALLING { play_next(w, a, REPEAT); }
+            let now = w.r32(a + 4) & PLAIN;
+            if ![STAND, RUN, AIM, SHOOT, WAVE].iter().any(|n| n & PLAIN == now) { w.bits(o + FLAGS, 0, HELD); }
+            return 0;
+        }
+        0x1d => {
+            let v = w.r8(m + 1);
+            if w.r32(o + 0xb4) == FALLING {
+                w.w32(o + 0x60, NO_ROUTE);
+                w.w16(o + 0x70, ((v & 0xf0) as i8 as i16 * 16) as u16);
+                w.w8(o + 0x74, 15);
+                w.w16(o + 0x72, ((v << 4) as i8 as i16 * 16) as u16);
+                return 0;
+            }
+            let r = object::usual(w, o, way, m, by);
+            let d = w.r32(o + DATA);
+            let p = w.vec(o + POS);
+            for (at, v) in [(0x14, p[0]), (0x16, p[1]), (0x18, 0x1ff_ffffi32.wrapping_sub(p[2]))] { w.w16(d + at, (v >> 9) as u16); }
+            return r;
+        }
+        0x1e => { let (gun, k, n) = (w.r32(o + 0x5c), w.u8(m + 1), w.i16(m + 2) as u32); weapon::refill_matching(w, gun, k, n); return 0; }
+        0x2a => { route::take(w, o, m); return 0; }
+        0x2c => { let (gun, v, how) = (w.r32(o + 0x5c), w.u16(m + 2), w.u8(m + 1)); weapon::exchange(w, gun, v & 0xff, v >> 8, how); return 0; }
+        _ => {}
+    }
+    object::usual(w, o, way, m, by)
+}

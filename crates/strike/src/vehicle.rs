@@ -257,3 +257,31 @@ pub fn meet(w: &mut impl Host, o: u32, how: u32, other: u32) -> u32 {
 }
 /// (0x80049b68)
 pub fn speeds(w: &mut impl Host, o: u32, _: u32, out: u32) -> u32 { let v = w.vec(o + 0x84); w.set_vec(out, v); 0 }
+/// A vehicle is told something. (0x8004991c)
+pub fn message(w: &mut impl Host, o: u32, way: u32, m: u32, by: u32) -> u32 {
+    use crate::{junction, spawn, weapon};
+    let guns = w.r32(o + 0xa4);
+    match w.r8(m) & 0x7f {
+        8 => {
+            let id = w.r32(o + ID);
+            object::usual(w, o, way, m, by);
+            let o = list::by_id(w, id);
+            if o == 0 { return 0; }
+            let health = w.i16(o + 0x28);
+            let d = w.r32(o + DATA);
+            let (look, part) = (w.r32(d), w.i16(o + object::NUMBER));
+            if ((spawn::model_number(w, look, part) & 0xffff) >> 2) as i32 <= health { return 0; }
+            let v = w.r16(o + 0xd0);
+            w.w16(o + 0xd0, v | 0x10);
+            0
+        }
+        9 => { let route = w.r32(o + 0x60); junction::leave(w, o, route); object::usual(w, o, way, m, by) }
+        0x1e => { let (k, n) = (w.u8(m + 1), w.i16(m + 2) as u32); weapon::refill_matching(w, guns, k, n); object::next_part(w, o, way, m, by) }
+        0x2a => { route::take(w, o, m); let v = w.r16(o + 0xd0); w.w16(o + 0xd0, v | 0x80); 0 }
+        0x2c => { let (v, how) = (w.u16(m + 2), w.u8(m + 1)); weapon::exchange(w, guns, v & 0xff, v >> 8, how); object::next_part(w, o, way, m, by) }
+        0x39 => { let k = w.u16(m + 2) & 0x7f; set_aim(w, k, o + 0xa8); 0 }
+        _ => object::usual(w, o, way, m, by),
+    }
+}
+/// (0x8002402c)
+pub fn set_aim(w: &mut impl Host, k: u32, out: u32) { let v = w.r32(0x8007_511c + k * 4); w.w32(out, v); }

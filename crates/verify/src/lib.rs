@@ -551,6 +551,31 @@ pub const COMMON: &[Native] = natives! {
     0x80039988 texture::decode(0 1 2 3) true;
     0x80039ca8 texture::codes_taken() false;
     0x80039d04 texture::picture_ready() false;
+    0x800433a8 blocks::load(0 1 2) false;
+    0x800431a8 blocks::loaded(0) false;
+    0x80044db8 blocks::set_textures(0 1) false;
+    0x80044f94 blocks::drop_sounds(0) false;
+    0x80044c20 blocks::prepare_models(0) false;
+    0x800144cc blocks::prepare_model(0 1 2 3) true;
+    0x80014b44 blocks::prepare_face(0 1) true;
+    0x8002c724 object::place_hanging(0 1 2 3) true;
+    0x80030d58 object::hook(0) false;
+    0x8003b70c object::each_part(0 1 2) false;
+    0x8003f408 object::protect(0 1) true;
+    0x8002473c object::may_be_hit(0) true;
+    0x8003f198 shot::hit(0 1 2) false;
+    0x8003f208 shot::explode_on(0 1 2 3 4) true;
+    0x8004bd78 weapon::refill_matching(0 1 2) false;
+    0x8004be34 weapon::exchange(0 1 2 3) false;
+    0x8004be88 weapon::set_type(0 1 2) false;
+    0x8003dae0 route::take(0 1) false;
+    0x8003e8b8 route::is_nearest(0 1) true;
+    0x8003e960 route::stand_on(0 1) true;
+    0x8003e5c8 route::keep_place(0) false;
+    0x8004991c vehicle::message(0 1 2 3) true;
+    0x8002402c vehicle::set_aim(0 1) false;
+    0x800278a8 person::last_sequence(0 1) true;
+    0x80033960 person::message(0 1 2 3) true;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -617,7 +642,9 @@ pub const LIBRARY: &[u32] = &[0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x
     // Decoder, sound library, random numbers.
     0x8007267c, 0x800727ac, 0x80072828, 0x80072848, 0x80061498, 0x8006145c, 0x80069b00, 0x80069ef0, 0x8006a6b4, 0x8006aa68, 0x800614e4, 0x8006df5c, 0x80071758,
     // Waits for the decoder, which only an interrupt can end.
-    0x80039c58, 0x80039cb4];
+    0x80039c58, 0x80039cb4,
+    // Disc: find a place in a file, read.
+    0x8001dd78, 0x8001e070];
 /// Stand in for a library call: do what the game waits for, and hash what it would send.
 pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -627,6 +654,7 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
     match f {
         0x8005_d780 | 0x8005_d814 | 0x8005_d878 | 0x8005_d8dc => { (m.ram_r32(a), m.ram_r32(a + 4)).hash(&mut h); (b, if matches!(f, 0x8005_d780 | 0x8005_d8dc) { c } else { 0 }).hash(&mut h); }
         0x8005_da58 => (a, b).hash(&mut h),
+        0x8001_dd78 | 0x8001_e070 => (a, b, c).hash(&mut h),
         0x8007_27ac | 0x8007_2828 | 0x8006_145c => (a, b).hash(&mut h),
         0x8006_1498 => (a, b, c, m.r[7]).hash(&mut h),
         0x8006_aa68 => (a, b, c).hash(&mut h),

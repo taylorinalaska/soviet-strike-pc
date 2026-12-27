@@ -414,3 +414,32 @@ pub fn home(w: &mut impl Host, o: u32) -> u32 {
     }
     0
 }
+
+/// Refill the weapons of a list that have a number: -1 is all but kind 4, -2 only those. (0x8004bd78)
+pub fn refill_matching(w: &mut impl Host, mut gun: u32, which: u32, amount: u32) {
+    let which = which as i8;
+    while gun != 0 {
+        let fourth = w.r8(gun + 11) == 4;
+        if w.r8(gun + 13) as i8 == which || which == -1 && !fourth || which == -2 && fourth { refill(w, gun, amount as i16 as u32); }
+        gun = w.r32(gun + 20);
+    }
+}
+/// Exchange a weapon for another type. (0x8004be34)
+pub fn exchange(w: &mut impl Host, mut gun: u32, which: u32, to: u32, how: u32) {
+    while gun != 0 { if w.r8(gun + 13) == which as u8 { set_type(w, gun, to, how); return; } gun = w.r32(gun + 20); }
+}
+/// (0x8004be88)
+pub fn set_type(w: &mut impl Host, gun: u32, to: u32, how: u32) {
+    w.w8(gun + 4, to as u8);
+    let t = w.r32(0x8007_e6bc) + (to & 0xff) * 0x2c;
+    if w.r32(t) == 0 { let v = w.r8(gun + 13); w.w8(gun + 4, v); return; }
+    let f = w.r8(gun + 10);
+    let f = match how {
+        0 => { if f & 2 == 0 { let v = w.r16(gun + 8); w.w16(gun + 14, v); } f & 0xfb | 2 }
+        1 => { w.w16(gun + 14, 0); f | 6 }
+        _ => return,
+    };
+    w.w8(gun + 10, f);
+    let n = w.r32(t + 32).wrapping_mul(w.u8(gun + 5) & 15);
+    w.w16(gun + 8, n as u16);
+}

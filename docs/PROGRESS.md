@@ -63,15 +63,16 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Native in the mission game: ground,
-  visible objects, object updates, camera, map streaming decisions, displays, effect sequences, timers, areas and alert
-  zones, tension level, mission actions, routes and junctions, weapons and shots, vehicles that fight, people, and the entry
-  point of sound commands. Biggest parts left: the sound update (80024bf4, 8002534c, 80026b5c, 8002703c, 800576e8,
-  80057b24, 8005a274, 80059490), ground texture decoding (80039988, 80039d04, 8004b290), map block loading (800433a8), disc
-  reading (8001c384), frame flip (80011a40), then the front end.
-- A result dropped by native code does not show in the comparison, because during a trial calls go to the original. Two such
-  faults were found (starting an effect, running an action) by searching the call sites. Return values are now compared for
-  every function that has one; keep it that way (`true` in the tables of crates/verify/src/lib.rs).
-- Never run in the tests: the 26 functions check.sh lists first, mostly counting groups, changing routes and junctions from
-  events, decoys and refills. Other missions should reach them.
+- `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Of the mission game's code that ran
+  in the tests, 33 functions (10,896 bytes) are left: disc reading (8001c054 to 8001e070), the frame flip (80011a40), waits
+  for the video decoder, speech and its captions (80022b1c to 80023e10, 80037ef0, 80038000, 80042414, 8004effc to 8004f170),
+  and 8003bb90 and 8002b93c. Most of these are tied to the console and will be replaced, not translated.
+- The rest of the mission code did not run in the tests. Reaching missions 2 to 5 comes first, then the front end.
+- A result dropped by native code does not show in the comparison, because during a trial calls go to the original. Return
+  values are compared for every function that has one; keep it that way (`true` in the tables of crates/verify/src/lib.rs).
+- Calls to the sound library, video decoder, disc and random numbers are recorded, not run, during a comparison. What they
+  would answer is made up (`imitate`), so branches that depend on the answer are only checked one way.
+- 42 native functions never ran in the tests; check.sh lists them first. They are not counted as done.
+- Timing: the outcome of a fight depends on the exact frame rate. In the same raid the original alone ends with 525 to 810
+  armour when the machine runs at 30 to 100 percent of the normal time per instruction (`PACE`), and native play with 466 to 736.
 - Not tested: missions 2 to 5, letting passengers off, saves, endings, native code in the front end's menus.

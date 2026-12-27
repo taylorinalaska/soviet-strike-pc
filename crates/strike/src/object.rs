@@ -6,6 +6,8 @@ use crate::{host::Host, land, list, math::{self, mul}, matrix, model, motion, sh
 
 /// Next part of the same object.
 pub const PART: u32 = 8;
+/// Which part of the whole this is.
+pub const NUMBER: u32 = 0x2a;
 pub const KIND: u32 = 0xc;
 /// Placement data from the level file.
 pub const DATA: u32 = 0x10;
@@ -555,3 +557,83 @@ pub fn swing(w: &mut impl Host, o: u32) -> u32 {
     if past { let f = w.r32(o + FLAGS); w.w32(o + FLAGS, f ^ 0x800); }
     0
 }
+
+/// What most kinds do with a message; `way` is the method's place in the table.
+pub fn usual(w: &mut impl Host, o: u32, way: u32, a: u32, b: u32) -> u32 { let f = w.r32(0x8007_5e70u32.wrapping_add(way)); w.call(f, &[o, way, a, b]) }
+/// Pass a message to the next part, if there is one.
+pub fn next_part(w: &mut impl Host, o: u32, way: u32, a: u32, b: u32) -> u32 {
+    let n = w.r32(o + 8);
+    if n == 0 { return 0; }
+    let k = w.r32(n + KIND);
+    let f = w.r32(way.wrapping_add(k) + 0x2c);
+    w.call(f, &[n, way, a, b])
+}
+/// Place what hangs on the helicopter: its shadow lies on the ground, a load swings below. (0x8002c724)
+pub fn place_hanging(w: &mut impl Host, o: u32, way: u32, a: u32, id: u32) -> u32 {
+    use crate::{land, matrix};
+    let c = crate::list::by_id(w, id);
+    if c == 0 || w.r32(o + CARRIER) != w.r32(c + CARRIER) || w.r32(c + ID) == w.r32(o + ID) { return 0; }
+    match w.i16(c + NUMBER) {
+        2 => {
+            let own = w.r32(o + MODEL);
+            let m = w.r32(c + MODEL);
+            let p = w.vec(o + POS);
+            let y = land::height(w, p[0], p[2]);
+            w.set_vec(m + 0x28, [p[0], y, p[2]]);
+            let r = w.push(0x58);
+            let slope = |w: &mut _, axis: u32, out: u32| {
+                let (x, z) = (Host::i32(w, own + axis), Host::i32(w, own + axis + 8));
+                let h = land::height(w, p[0].wrapping_add(x), p[2].wrapping_add(z));
+                Host::set_vec(w, out, [x, h.wrapping_sub(y), z]);
+                matrix::normalize(w, out);
+            };
+            slope(w, 0x1c, m + 0x1c);
+            slope(w, 4, r + 0x18);
+            matrix::cross(w, m + 0x1c, r + 0x18, m + 0x10);
+            w.pop(0x58);
+            matrix::cross(w, m + 0x10, m + 0x1c, m + 4);
+        }
+        3 => {
+            let m = w.r32(c + MODEL);
+            let turn = w.i32(o + ANGLE).wrapping_sub(w.i32(c + ANGLE)) >> 16;
+            hook(w, m + 0x28);
+            let r = w.push(0x58);
+            let at = r + 0x28;
+            if attach_point(w, c, 0, at, 0, 0) {
+                let v = w.vec(at);
+                let (x, z) = w.tables().rotate(turn.wrapping_neg() as u32, v[0], v[2]);
+                for (k, d) in [(0, x), (4, v[1].wrapping_neg()), (8, z)] { w.add(m + 0x28 + k, d); }
+            }
+            w.pop(0x58);
+            let (s, c) = w.tables().sin_cos(turn as u32);
+            w.set_vec(m + 0x1c, [s, 0, c]);
+            w.set_vec(m + 0x10, [0, 0x1_0000, 0]);
+            matrix::cross(w, m + 0x1c, m + 0x10, m + 4);
+        }
+        _ => return usual(w, o, way, a, id),
+    }
+    2
+}
+/// Where the end of the winch is. (0x80030d58)
+pub fn hook(w: &mut impl Host, out: u32) {
+    use crate::matrix;
+    let m = w.r32(0x8008_36b0);
+    matrix::use_matrix(w, m + 4, m + 0x28, 8);
+    let p = w.r32(0x8008_374c);
+    let v = matrix::transform_packed(w, p);
+    let down = w.i32(0x8008_3748).wrapping_mul((w.r32(m + 0x40) << 9 >> 23) as i32) as u32 >> 8;
+    w.set_vec(out, [v[0], v[1].wrapping_sub(down as i32), v[2]]);
+}
+/// Call a function for each part of what an object belongs to, until one returns something. (0x8003b70c)
+pub fn each_part(w: &mut impl Host, o: u32, f: u32, arg: u32) {
+    let id = w.r32(o + CARRIER);
+    let mut p = crate::list::by_id(w, id);
+    while w.call(f, &[p, arg]) == 0 { p = w.r32(p + 8); if p == 0 { break; } }
+}
+/// Make a part proof against damage for a moment, or undo it. (0x8003f408)
+pub fn protect(w: &mut impl Host, o: u32, on: u32) -> u32 {
+    if on == 0 { let v = w.r16(o + 0x50); w.w16(o + 0x28, v); } else { let v = w.i16(o + 0x28); w.w16(o + 0x28, 0x7fff); w.set(o + 0x50, v); }
+    0
+}
+/// Whether a kind can be a target. (0x8002473c)
+pub fn may_be_hit(w: &mut impl Host, o: u32) -> bool { kind_flags(w, o) & 1 == 0 }

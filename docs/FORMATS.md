@@ -30,3 +30,22 @@ Kinds: SCR (music script), VH/VB (Sony sound bank header/body), B2DA, seq, txi.
 
 ## World
 512 x 512 height cells, 32 x 32 per map block. A missing block has height 13. Positions are 16.16 fixed point; angles have 4096 steps per turn.
+
+## Music (SCR)
+Big-endian chunks: four-letter tag, 32-bit size, content, padded to even. A song has sections; a section has a length, exit
+points (count at +0x1c, times from +0x1e) and parts. A part holds `CCom` (kind of player, flags: 1 one note at a time,
+2 repeat; a curve from pan to volume at +8; transposition at +12) and one of
+- `GPCD`: chance-driven steps. Channel, program (+2), key range (+3, +4), place of the steps (+5), volume curve (+9).
+  A step: delay (16 bits), chance, flags, number of choices, then the choices: weight, volume range, length range (16 bits
+  each), and a key with the top bit set or a 32-bit place of a table of weighted keys.
+- `MPCD`: note tracks. Place of a `FORM` whose `EAMT` forms hold `TDat`: MIDI-like events with running status, where a
+  note-on is followed by its length; numbers are in 7-bit pieces. `GInf` holds the length in ticks.
+A curve is a count, then pieces of (input limit, value, 16-bit slope). The player is `crates/strike/src/music.rs`.
+
+## Compressed ground pictures
+Six halfwords of header (the third is the scale), then bits, highest first: codes for the console's DCT decoder, packed with
+a prefix code. See `unpack` in `crates/strike/src/texture.rs`.
+
+## Map blocks and models
+A block starts with flag bits (2 models, 4 textures, 8 sound bank) and the places of those parts in words. Model files are
+chunks of tag, size, number and content; see `crates/strike/src/blocks.rs`.

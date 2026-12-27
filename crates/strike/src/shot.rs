@@ -99,3 +99,38 @@ pub fn set_up(w: &mut impl Host, o: u32, _: u32, new: u32) -> u32 {
     w.w32(o + 0xd8, t);
     0
 }
+/// A shot reaches something. (0x8003f198)
+pub fn hit(w: &mut impl Host, o: u32, _: u32, target: u32) {
+    let kind = w.r32(target + KIND);
+    let mut sound = if w.r32(kind) == u32::from_be_bytes(*b"DUDE") { 0x13 } else { 0x11 };
+    let data = w.r32(target + object::DATA);
+    if data != 0 { sound = (w.r32(data + 0x20) >> 8 & 7) + 0x10; }
+    explode_on(w, o, target, 0x4ccc, 8, sound);
+}
+/// Damage a target, unless one of the player's enemies hit another, and end the shot. (0x8003f208)
+pub fn explode_on(w: &mut impl Host, o: u32, target: u32, scale: u32, look: u32, sound: u32) -> u32 {
+    let owner = w.r32(o + 0xd0);
+    let me = w.r32(0x8007_e170);
+    let counts = owner == w.r32(me + object::ID) || {
+        let by = list::by_id(w, owner);
+        by != 0 && {
+            let (a, b) = (w.r32(target + object::DATA), w.r32(by + object::DATA));
+            let (side, foes) = (w.r32(a + 0x20) >> 19 & 15, w.r32(b + 0x20) >> 15 & 15);
+            let mission = w.r32(0x8007_e6ec);
+            side & foes != 0 && w.r32(mission + 12) & 0x40 == 0
+        }
+    };
+    if counts {
+        // The blast is for what stands around; the target takes the damage once.
+        const PROTECT: u32 = 0x8003_f408;
+        object::each_part(w, target, PROTECT, 1);
+        let (x, z, reach, power) = (w.r32(o + POS), w.r32(o + POS + 8), w.r32(o + 0x60), w.i16(o + 0x5e) as u32);
+        w.call(0x8003_f438, &[x, z, reach, power, owner]);
+        object::each_part(w, target, PROTECT, 0);
+        let power = w.i16(o + 0x5e) as u32;
+        w.call(0x8003_a9dc, &[target, owner, power]);
+    }
+    object::destroy(w, o);
+    effect::start(w, 0x8008_8b44, 0, scale as i32, look, 0, 0, 0x14, sound, 0, 0, 0);
+    0
+}
