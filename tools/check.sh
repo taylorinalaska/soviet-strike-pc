@@ -1,0 +1,28 @@
+#!/bin/bash
+# Compare native code with the original in several stretches of play, all at once.
+# Prints functions that ever differed, and totals. Usage: bash tools/check.sh
+cd "$(dirname "$0")/.."; out=shots/check; mkdir -p $out
+run() { LOAD=states/$2 NATIVE=check timeout 280 ./target/release/run.exe . $3 0 $out/$1 "$4" > $out/$1.txt 2>&1 || echo "$1 did not finish"; }
+run start m1_start.st 5400 "4250:0,5200:10,5400:8010" &
+run fly   m1_fly.st   7200 "6000:8000,6200:8020,6400:8010,6600:2000,6700:8080,6900:1010,7000:4020" &
+run fight m1_fly.st   7200 "6000:4000,6100:2020,6300:8010,6500:4080,6700:0010,6900:c000,7050:0" &
+run title title.st    4300 "2850:0,2900:8,2910:0,3100:8,3110:0,3500:8,3510:0" &
+wait
+grep -h FAULT $out/*.txt
+python -I - $out <<'P'
+import re,sys,glob
+t={}
+for f in glob.glob(sys.argv[1]+'/*.txt'):
+    for l in open(f,errors='replace'):
+        m=re.match(r'([0-9a-f]{8}) (\S+)\s+calls\s+(\d+) skipped\s+(\d+) bad\s+(\d+) ?(.*)',l)
+        if m:
+            e=t.setdefault((m[1],m[2]),[0,0,0,'']); 
+            for k in range(3): e[k]+=int(m[3+k])
+            e[3]=e[3] or m[6]
+for k,v in sorted(t.items()):
+    if v[2]: print(*k,'calls',v[0],'skipped',v[1],'BAD',v[2],v[3][:260])
+print('never compared:',' '.join(k[1]+'@'+k[0] for k,v in sorted(t.items()) if v[0]==v[1]))
+ok=[k for k,v in t.items() if v[0]>v[1] and not v[2]]
+open('docs/checked.txt','w').write('\n'.join(sorted(k[0] for k in ok))+'\n')
+print(len(ok),'of',len(t),'functions compared and matching;',sum(v[0]-v[1] for v in t.values()),'calls compared')
+P

@@ -1,100 +1,219 @@
 //! Adapters: read a function's inputs from original memory, call the native version, write the result back.
 use psx::{compare::Native, Machine};
-use std::cell::OnceCell;
-use strike::{clip, light::Light, math::{self, Tables}, terrain, text::{Font, GLYPH_SIZE}};
+use std::{cell::OnceCell, rc::Rc};
+use strike::{clip, host::{Arg, Host, Ret}, math::{self, Tables}};
 
-fn i(m: &mut Machine, a: u32) -> i32 { m.read32(a) as i32 }
-thread_local! { static TABLES: OnceCell<Tables> = const { OnceCell::new() }; }
-/// The tables never change after loading, so read them once.
-fn tables<R>(m: &mut Machine, f: impl FnOnce(&Tables) -> R) -> R {
-    TABLES.with(|t| f(t.get_or_init(|| {
-        let p = m.read32(0x8007_df10);
-        Tables { sine: (0..1025).map(|k| i(m, 0x8007_2d98 + k * 4)).collect(), length: (0..128 * 64 + 64).map(|k| m.read16(p + k * 2)).collect() }
-    })))
+/// The machine seen as the surroundings of ported code.
+struct World<'a>(&'a mut Machine);
+thread_local! { static TABLES: OnceCell<Rc<Tables>> = const { OnceCell::new() }; }
+impl Host for World<'_> {
+    fn r8(&mut self, a: u32) -> u8 { self.0.read8(a) }
+    fn r16(&mut self, a: u32) -> u16 { self.0.read16(a) }
+    fn r32(&mut self, a: u32) -> u32 { self.0.read32(a) }
+    fn w8(&mut self, a: u32, v: u8) { self.0.write8(a, v) }
+    fn w16(&mut self, a: u32, v: u16) { self.0.write16(a, v) }
+    fn w32(&mut self, a: u32, v: u32) { self.0.write32(a, v) }
+    fn call(&mut self, f: u32, args: &[u32]) -> u32 {
+        // The callee may store its first four arguments just above its return point.
+        let room = (args.len().max(4) as u32 * 4 + 7) & !7;
+        let sp = self.push(room);
+        for (k, v) in args.iter().enumerate().skip(4) { self.0.write32(sp + k as u32 * 4, *v); }
+        let r = self.0.call_any(f, args);
+        self.pop(room);
+        r
+    }
+    fn push(&mut self, bytes: u32) -> u32 { self.0.r[29] -= bytes; self.0.r[29] }
+    fn pop(&mut self, bytes: u32) { self.0.r[29] += bytes; }
+    fn gte_ctl(&mut self, i: usize, v: u32) { self.0.gte.write_ctrl(i, v) }
+    fn gte_put(&mut self, i: usize, v: u32) { self.0.gte.write_data(i, v) }
+    fn gte_get(&mut self, i: usize) -> u32 { self.0.gte.read_data(i) }
+    fn gte_run(&mut self, op: u32) { self.0.gte.command(op); }
+    /// The tables never change after loading, so read them once.
+    fn tables(&mut self) -> Rc<Tables> {
+        TABLES.with(|t| t.get_or_init(|| {
+            let p = self.r32(0x8007_df10);
+            Rc::new(Tables { sine: (0..1025).map(|k| self.i32(0x8007_2d98 + k * 4)).collect(), length: (0..128 * 64 + 64).map(|k| self.r16(p + k * 2)).collect() })
+        }).clone())
+    }
 }
-fn a(m: &Machine, k: usize) -> i32 { m.r[4 + k] as i32 }
-fn stack(m: &mut Machine, k: u32) -> u32 { let sp = m.r[29]; m.read32(sp + k * 4) }
+/// A function's arguments: four registers, then the stack.
+fn args(m: &mut Machine) -> [u32; 10] { let sp = m.r[29]; std::array::from_fn(|k| if k < 4 { m.r[4 + k] } else { m.ram_r32(sp + k as u32 * 4) }) }
 
-fn sin_cos(m: &mut Machine) {
-    let (v, s, c) = (m.r[4], m.r[5], m.r[6]);
-    let r = tables(m, |t| t.sin_cos(v));
-    m.write32(s, r.0 as u32); m.write32(c, r.1 as u32);
+// Pure functions take and return plain values, so these write the results where the original does.
+mod pure {
+    use super::*;
+    pub fn sin_cos(w: &mut impl Host, v: u32, s: u32, c: u32) { let r = w.tables().sin_cos(v); w.set(s, r.0); w.set(c, r.1); }
+    pub fn rotate(w: &mut impl Host, v: u32, x: u32, y: u32) { let p = (w.i32(x), w.i32(y)); let r = w.tables().rotate(v, p.0, p.1); w.set(x, r.0); w.set(y, r.1); }
+    pub fn line_side(w: &mut impl Host, x: i32, y: i32, ox: i32, oy: i32, a: u32) -> i32 { w.tables().line_side(x, y, ox, oy, a) }
+    pub fn length(w: &mut impl Host, x: i32, y: i32) -> i32 { w.tables().length(x, y) }
+    pub fn div_unsigned(_: &mut impl Host, n: u32, d: u32) -> u32 { math::div_unsigned(n, d) }
+    pub fn div(_: &mut impl Host, n: i32, d: i32) -> i32 { math::div(n, d) }
+    pub fn sqrt(_: &mut impl Host, v: u32) -> u32 { math::sqrt(v) }
+    pub fn line_visible(_: &mut impl Host, a: i32, b: i32, c: i32, d: i32) -> bool { clip::line_visible((a, b), (c, d), clip::SCREEN) }
+    pub fn closer(w: &mut impl Host, p: u32, q: u32) -> bool {
+        let (cx, cz) = (w.i32(0x8007_e748), w.i32(0x8007_e74c));
+        let mut d = |p: u32| { let o = w.r32(p); let v = w.vec(o + 0x2c); math::rough_distance(v[0], v[2], cx, cz) };
+        let (first, second) = (d(p), d(q));
+        second <= first
+    }
 }
-fn rotate(m: &mut Machine) {
-    let (v, px, py) = (m.r[4], m.r[5], m.r[6]);
-    let (x, y) = (i(m, px), i(m, py));
-    let r = tables(m, |t| t.rotate(v, x, y));
-    m.write32(px, r.0 as u32); m.write32(py, r.1 as u32);
-}
-fn line_side(m: &mut Machine) { let n = stack(m, 4); let q = [0, 1, 2, 3].map(|k| a(m, k)); m.r[2] = tables(m, |t| t.line_side(q[0], q[1], q[2], q[3], n)) as u32; }
-fn length(m: &mut Machine) { let (x, y) = (a(m, 0), a(m, 1)); m.r[2] = tables(m, |t| t.length(x, y)) as u32; }
-fn div_unsigned(m: &mut Machine) { m.r[2] = math::div_unsigned(m.r[4], m.r[5]); }
-fn div(m: &mut Machine) { m.r[2] = math::div(a(m, 0), a(m, 1)) as u32; }
-fn sqrt(m: &mut Machine) { m.r[2] = math::sqrt(m.r[4]); }
-fn line_visible(m: &mut Machine) { m.r[2] = clip::line_visible((a(m, 0), a(m, 1)), (a(m, 2), a(m, 3)), clip::SCREEN) as u32; }
-
-/// Data for one 32x32 block of map cells. (0x800436d8)
-fn map_layer(m: &mut Machine, layer: u32, x: i32, z: i32) -> u32 {
-    let slot = m.read8(0x8008_41a0u32.wrapping_add(((z >> 9) * 16 + (x >> 9)) as u32)) as i8;
-    if slot < 0 { return 0; }
-    let p = m.read32(0x8008_8910 + slot as u32 * 4);
-    if m.read8(p) as u32 >> (layer + 1 & 31) & 1 == 0 { return 0; }
-    p + m.read16(p + layer * 2 + 2) as u32 * 4
-}
-fn map_layer_h(m: &mut Machine) { m.r[2] = map_layer(m, m.r[4], a(m, 1), a(m, 2)); }
-fn map_cell(m: &mut Machine, row: u32, col: u32) -> u8 {
-    match map_layer(m, 3, (col as i32 >> 5) << 9, (row as i32 >> 5) << 9) { 0 => terrain::NO_DATA, p => m.read8(p + (row & 31) * 32 + (col & 31)) }
-}
-fn map_cell_h(m: &mut Machine) { m.r[2] = map_cell(m, m.r[4], m.r[5]) as u32; }
-fn height(m: &mut Machine) {
-    let (x, z) = (a(m, 0), a(m, 1));
-    let (left, top, plain) = (i(m, 0x8009_c798), i(m, 0x800a_189c), i(m, 0x8009_c2f0) == 0);
-    let v = terrain::height(x, z, |r, c| {
-        // Cells near the camera come from a 64x64 working copy, whose top bit is a flag.
-        let (ri, ci) = (r as i32, c as i32);
-        let b = if ci >= left && ri >= top && ci < left + 64 && ri < top + 64 { m.read8(0x8009_c79c + (c & 63) * 5 + (r & 63) * 0x144) } else { map_cell(m, r, c) };
-        if plain { b } else { b & 0x7f }
-    });
-    m.r[2] = v as u32;
-}
-fn shade(m: &mut Machine) {
-    let (p, tone, flat) = (m.r[4], m.r[5], m.r[6] != 0);
-    let n = [i(m, p), i(m, p + 4), i(m, p + 8)];
-    let l = Light { dir: [i(m, 0x8007_e7f8), i(m, 0x8007_e7fc), i(m, 0x8007_e800)], flash: i(m, 0x8007_e268), glow: i(m, 0x8007_e26c), contrast: i(m, 0x8007_e270), mask: m.read32(0x8007_e264) };
-    m.r[2] = m.read32(0x8007_e804u32.wrapping_add(l.shade(n, tone, flat).wrapping_mul(4))) & l.mask;
-}
-fn font(m: &mut Machine) -> (Font, u32) {
-    let (p, n) = (m.read32(0x8008_8dd4), m.read32(0x8008_8dc4));
-    let b: Vec<u8> = (0..n * GLYPH_SIZE as u32).map(|k| m.read8(p + k)).collect();
-    (Font::parse(&b, n as usize), p)
-}
-fn find_glyph(m: &mut Machine) { let c = m.r[4]; let (f, p) = font(m); m.r[2] = f.find(c).map_or(0, |k| p + (k * GLYPH_SIZE) as u32); }
-fn closer(m: &mut Machine) {
-    let (cx, cz) = (i(m, 0x8007_e748), i(m, 0x8007_e74c));
-    let (p, q) = (m.r[4], m.r[5]);
-    let mut d = |p: u32| { let o = m.read32(p); let (x, z) = (i(m, o + 0x2c), i(m, o + 0x34)); math::rough_distance(x, z, cx, cz) };
-    let (first, second) = (d(p), d(q));
-    m.r[2] = (second <= first) as u32;
-}
-
-macro_rules! natives { ($($addr:literal $f:ident $ret:literal;)*) => { &[$(Native { addr: $addr, name: stringify!($f), f: $f, returns: $ret }),*] } }
+use strike::*;
+macro_rules! natives { ($($addr:literal $m:ident::$f:ident($($k:literal)*) $ret:literal;)*) => { &[$(Native {
+    addr: $addr, name: stringify!($f), returns: $ret,
+    f: { fn h(m: &mut Machine) { let _v = args(m); let r = Ret::ret($m::$f(&mut World(m) $(, Arg::arg(_v[$k]))*)); if $ret { m.r[2] = r; } } h },
+}),*] } }
 /// In both programs.
 pub const COMMON: &[Native] = natives! {
-    0x80017fd4 sin_cos false;
-    0x8001a814 rotate false;
-    0x8001a290 line_side true;
-    0x80018ce8 length true;
-    0x8001832c div_unsigned true;
-    0x80018384 div true;
-    0x800182e0 sqrt true;
-    0x800436d8 map_layer_h true;
-    0x8001602c shade true;
-    0x80051568 find_glyph true;
-    0x8003a680 closer true;
+    0x80017fd4 pure::sin_cos(0 1 2) false;
+    0x8001a814 pure::rotate(0 1 2) false;
+    0x8001a290 pure::line_side(0 1 2 3 4) true;
+    0x80018ce8 pure::length(0 1) true;
+    0x8001832c pure::div_unsigned(0 1) true;
+    0x80018384 pure::div(0 1) true;
+    0x800182e0 pure::sqrt(0) true;
+    0x8003a680 pure::closer(0 1) true;
+    0x800436d8 land::map_layer(0 1 2) true;
+    0x80043150 land::cell_centre(0 1 2) false;
+    0x8001602c light::shade(0 1 2) true;
+    0x80016198 light::plain_colour(0 1) true;
+    0x80018cc8 list::remove(0) false;
+    0x80018a14 list::push_front(0 1) false;
+    0x800189f0 list::push_front(0 1) false;
+    0x80018a54 list::push_before(0 1) false;
+    0x80018a34 list::push_back(0 1) false;
+    0x800263ac list::find_pair(0 1 2 3) true;
+    0x80042e98 list::delete_entry(0 1) false;
+    0x8003a78c list::insert_record(0 1 2) false;
+    0x8003a88c list::delete_record(0 1) false;
+    0x80019ba4 list::permanent(0 1) true;
+    0x80019b5c list::temporary(0 1) true;
+    0x800197f8 list::random() true;
+    0x800179f4 pad::update(0 1 2) false;
+    0x8001744c pad::queue(0 1) true;
+    0x80017b20 pad::dequeue(0 1 2) true;
+    0x8005a254 song::next_time(0 1) true;
+    0x8005a5b0 song::skip_step(0) false;
+    0x80059ba8 song::section_on(0) true;
+    0x8001aa9c matrix::use_matrix(0 1 2) false;
+    0x8001ab8c matrix::use_inverse(0 1 2) false;
+    0x8001af30 matrix::rotate_point(0 1 2) false;
+    0x8001afd0 matrix::transform_point(0 1 2) false;
+    0x8001ad78 matrix::rotate_points(0 1 2 3) false;
+    0x80019cfc matrix::reciprocal(0) true;
+    0x80019d88 matrix::reciprocal_signed(0) true;
+    0x80019e90 matrix::length_squared(0) true;
+    0x80019ee0 matrix::normalize(0) true;
+    0x8001a550 matrix::cross(0 1 2) false;
+    0x8001a614 matrix::add_scaled(0 1 2 3) false;
+    0x80018dbc matrix::identity(0) false;
+    0x80018ecc matrix::axis_rotation(0 1 2) false;
+    0x8001907c matrix::from_angles(0 1 2 3) false;
+    0x80019044 matrix::set_row(0 1 2) false;
+    0x80019004 matrix::get_row(0 1 2) false;
+    0x80018de8 matrix::copy(0 1) false;
+    0x80017008 matrix::project(0 1) false;
+    0x80017294 matrix::project_points(0 1 2 3 4) true;
+    0x8001713c matrix::project_points_3d(0 1 2 3 4 5) true;
+    0x80019c5c matrix::project_sizes(0 1 2 3) false;
+    0x80014498 model::scratch_reset() false;
+    0x800144ac model::scratch(0) true;
+    0x80015070 model::set_angles(0 1) false;
+    0x800150a8 model::set_position(0 1) false;
+    0x80015018 model::add_angles(0 1) false;
+    0x80015170 model::update_centre(0 1) false;
+    0x80016d88 model::to_view(0 1) false;
+    0x80015220 model::place_in_view(0 1 2) false;
+    0x800154b0 model::project_flat(0) true;
+    0x80015388 model::project_3d(0) true;
+    0x800150d0 model::plain_order(0) false;
+    0x8001650c model::draw_model(0 1) true;
+    0x80015f70 model::draw_faces(0) false;
+    0x800155c8 model::shape(0 1) true;
+    0x80015d6c model::paint(0 1) false;
+    0x800168fc model::draw_piece(0 1 2) false;
+    0x80013e5c draw::blend_rect(0 1) false;
+    0x80013efc draw::flat_quad(0 1) false;
+    0x80050b94 draw::image_palette(0) true;
+    0x80050c38 draw::image_quad_at(0 1 2 3) false;
+    0x80050dbc draw::image_part(0 1 2 3 4 5 6) false;
+    0x80050b78 draw::text_colour(0) false;
+    0x80051b10 draw::move_pen(0 1) false;
+    0x80050c10 draw::pixels_per_unit(0) true;
+    0x80051008 draw::draw_glyphs_normally() false;
+    0x800519e8 draw::use_font(0) false;
+    0x80051494 draw::compare_codes(0 1) true;
+    0x80051568 draw::glyph(0) true;
+    0x8005147c draw::next_char(0) true;
+    0x800515e4 draw::text(0) false;
+    0x80051810 draw::measure(0 1 2 3 4 5) false;
+    0x80051990 draw::width_of(0 1) true;
+    0x800519c8 draw::width(0) true;
+    0x80051768 draw::text_at(0 1 2) false;
+    0x800506fc draw::text_centred_by(0 1 2 3) false;
+    0x800506a8 draw::text_centred(0 1 2) false;
+    0x800373a8 draw::text_shadowed(0 1 2 3 4) false;
+    0x80035d0c texture::ground_page(0 1) true;
+    0x80035954 texture::page_for(0 1 2 3 4) true;
+    0x80017be4 motion::turn_towards(0 1 2 3 4 5) true;
+    0x80017f00 motion::move_towards(0 1 2 3 4 5) false;
+    0x800180a4 motion::direction_of(0 1) true;
+    0x80029fa4 motion::waypoint_distance(0 1 2) true;
+    0x8002a000 motion::waypoint_heading(0 1 2) true;
+    0x80029f50 motion::cruise_speed(0) true;
+    0x8002a08c motion::is_kind_nine(0) true;
+    0x80029ed4 motion::surface_direction(0) true;
+    0x8003d4dc motion::advance(0 1 2 3) false;
+    0x8003ea7c motion::drive(0 1 2) false;
+    0x80044cc8 object::block_model(0 1) true;
+    0x80044d34 object::streamed_model(0 1 2) true;
+    0x8003ba70 object::refresh_model(0) true;
+    0x8003b3e4 object::load_size(0 1) true;
+    0x80048030 object::widest(0) true;
+    0x80047d94 object::grid_remove(0) false;
+    0x80047bc0 object::grid_add(0) false;
+    0x80047fa8 object::grid_move(0) false;
+    0x80047b84 object::retire(0) false;
+    0x800480d4 object::free_later(0) false;
+    0x80046174 object::destroy(0) false;
+    0x8003b538 object::prepare(0) true;
+    0x8003b574 object::prepare_part(0) false;
+    0x800466a4 object::for_each(0 1 2) true;
+    0x8003b88c object::update(0) false;
+    0x80046774 object::update_awake(0) true;
+    0x800467bc object::update_awake_near(0) true;
+    0x80031eec object::sweep(0 1 2) false;
+    0x800322b8 object::sweep_against(0) true;
+    0x80033620 object::search_visit(0) true;
+    0x8004857c object::draw_behind(0) false;
+    0x8003aa64 object::locate_model(0 1 2) true;
+    0x8003ca6c object::locate(0 1 2) true;
+    0x80034d0c object::locate_middle(0 1 2) true;
+    0x80031edc object::nothing() true;
+    0x8004655c object::clear_highlight(0) false;
+    0x80046418 object::part_named(0 1) true;
+    0x80030e00 object::other_solid(0 1) true;
+    0x800312d0 object::near_mark(0) true;
+    0x80024564 object::can_target(0 1) true;
+    0x80034c64 object::report_pickup(0 1) false;
+    0x80031870 object::spin(0) true;
+    0x80040934 object::animate(0 1 2) true;
+    0x8003736c object::wrap16(0) true;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
-    0x80097f48 line_visible true;
-    0x8009c1d8 map_cell_h true;
-    0x8009accc height true;
+    0x80097f48 pure::line_visible(0 1 2 3) true;
+    0x8009c1d8 land::map_cell(0 1) true;
+    0x8009c170 land::map_texture(0 1) true;
+    0x8009a748 land::load_height(0 1 2 3) false;
+    0x8009a7a8 land::load_texture(0 1 2 3) false;
+    0x8009accc land::height(0 1) true;
+    0x8009b1e8 land::clearance(0) true;
+    0x8009bfc0 land::cell_light(0 1) true;
+    0x8009c050 land::set_cell_light(0 1 2) false;
+    0x8009c0e0 land::cell_texture(0 1) true;
+    0x8009b5c8 land::over_cosine(0 1) true;
+    0x8009b64c land::flat_distance(0 1) true;
+    0x8009b7b0 land::ray_to_ground(0 1 2 3) true;
+    0x8009bdf4 land::screen_to_ground(0 1 2) false;
+    0x8009b608 motion::heading_between(0 1) true;
 };

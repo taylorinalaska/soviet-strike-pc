@@ -1,0 +1,51 @@
+//! What ported code needs from its surroundings while part of the game is still original:
+//! the game's memory, calls to functions not ported yet, and the fixed-point transform unit.
+//!
+//! Functions that use `Host` keep the game's own data layout so each can replace the original
+//! on its own. Once a whole module is native its data moves into ordinary Rust types.
+use crate::math::Tables;
+use std::rc::Rc;
+
+pub type V3 = [i32; 3];
+
+pub trait Host {
+    fn r8(&mut self, a: u32) -> u8;
+    fn r16(&mut self, a: u32) -> u16;
+    fn r32(&mut self, a: u32) -> u32;
+    fn w8(&mut self, a: u32, v: u8);
+    fn w16(&mut self, a: u32, v: u16);
+    fn w32(&mut self, a: u32, v: u32);
+    /// Call a function by its original address, native or not.
+    fn call(&mut self, f: u32, args: &[u32]) -> u32;
+    /// Reserve bytes of the game's stack for data that called code must see, and release them.
+    fn push(&mut self, bytes: u32) -> u32;
+    fn pop(&mut self, bytes: u32);
+    /// Transform unit: control and data registers, and commands.
+    fn gte_ctl(&mut self, i: usize, v: u32);
+    fn gte_put(&mut self, i: usize, v: u32);
+    fn gte_get(&mut self, i: usize) -> u32;
+    fn gte_run(&mut self, op: u32);
+    fn tables(&mut self) -> Rc<Tables>;
+
+    fn u8(&mut self, a: u32) -> u32 { self.r8(a) as u32 }
+    fn u16(&mut self, a: u32) -> u32 { self.r16(a) as u32 }
+    fn i8(&mut self, a: u32) -> i32 { self.r8(a) as i8 as i32 }
+    fn i16(&mut self, a: u32) -> i32 { self.r16(a) as i16 as i32 }
+    fn i32(&mut self, a: u32) -> i32 { self.r32(a) as i32 }
+    fn set(&mut self, a: u32, v: i32) { self.w32(a, v as u32) }
+    fn vec(&mut self, a: u32) -> V3 { [self.i32(a), self.i32(a + 4), self.i32(a + 8)] }
+    fn set_vec(&mut self, a: u32, v: V3) { for k in 0..3 { self.set(a + 4 * k, v[k as usize]); } }
+    /// Set and clear bits of a word.
+    fn bits(&mut self, a: u32, clear: u32, set: u32) { let v = self.r32(a); self.w32(a, v & !clear | set); }
+    fn add(&mut self, a: u32, d: i32) -> i32 { let v = self.i32(a).wrapping_add(d); self.set(a, v); v }
+}
+
+/// Function arguments and results as the original passes them, in 32-bit registers.
+pub trait Arg { fn arg(v: u32) -> Self; }
+impl Arg for u32 { fn arg(v: u32) -> u32 { v } }
+impl Arg for i32 { fn arg(v: u32) -> i32 { v as i32 } }
+pub trait Ret { fn ret(self) -> u32; }
+impl Ret for () { fn ret(self) -> u32 { 0 } }
+impl Ret for u32 { fn ret(self) -> u32 { self } }
+impl Ret for i32 { fn ret(self) -> u32 { self as u32 } }
+impl Ret for bool { fn ret(self) -> u32 { self as u32 } }

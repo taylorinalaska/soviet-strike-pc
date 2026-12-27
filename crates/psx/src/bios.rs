@@ -28,6 +28,8 @@ pub const EXC_SP: u32 = 0x8000_e000;
 
 impl Machine {
     pub(crate) fn syscall(&mut self) {
+        self.give_up_if_trial();
+        self.touched_io = true;
         match self.r[4] {
             1 => { self.r[2] = (self.sr & 0x404 == 0x404 || self.sr & 0x401 == 0x401) as u32; self.sr &= !0x401; }
             2 => self.sr |= 0x401,
@@ -106,6 +108,8 @@ impl Machine {
     fn card(&mut self, class: u32, spec: u32) { self.bios.card_done = Some((self.cyc + 300_000, class, spec)); }
 
     pub(crate) fn bios_call(&mut self, table: u32) {
+        self.give_up_if_trial();
+        self.touched_io = true;
         let f = self.r[9] & 0xff;
         let (a, b, c, d) = (self.r[4], self.r[5], self.r[6], self.r[7]);
         let ra = self.r[31];

@@ -6,3 +6,4 @@
 *.mcd
 /states
 /saves
+.claude/

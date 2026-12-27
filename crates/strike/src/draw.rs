@@ -1,0 +1,210 @@
+//! 2D drawing: shapes in the frame's packet buffer, and text.
+use crate::{host::Host, text::GLYPH_SIZE};
+
+/// Every shape takes one fixed-size slot, already linked to the next.
+const SLOT: i32 = 0x34;
+const NEXT: u32 = 0x8007_e58c;
+const USED: u32 = 0x8007_e6f8;
+const LIMIT: u32 = 0x8007_e5e0;
+
+/// Take the next slot.
+pub fn slot(w: &mut impl Host) -> u32 { let p = w.r32(NEXT); w.add(NEXT, SLOT); p }
+/// Count a finished shape, and draw the buffer early if it is full. (0x80013778 flushes)
+pub fn done(w: &mut impl Host) { if w.add(USED, 1) >= w.i32(LIMIT) { w.call(0x8001_3778, &[]); } }
+
+/// See-through rectangle; size is packed height and width. (0x80013e5c)
+pub fn blend_rect(w: &mut impl Host, colour: u32, r: u32) {
+    let p = slot(w);
+    let (at, size) = (w.r32(r), w.r32(r + 4));
+    w.w8(p + 3, 5);
+    for (k, v) in [colour | 0x2a00_0000, at, at.wrapping_add(size & 0xffff), at.wrapping_add(size & 0xffff_0000), at.wrapping_add(size)].into_iter().enumerate() { w.w32(p + 4 + k as u32 * 4, v); }
+    done(w);
+}
+/// Flat four-cornered shape from corners stored as 32-bit pairs. (0x80013efc)
+pub fn flat_quad(w: &mut impl Host, corners: u32, colour: u32) {
+    let p = slot(w);
+    w.w8(p + 3, 5);
+    w.w32(p + 4, colour | 0x2800_0000);
+    for (k, c) in [0, 1, 3, 2].into_iter().enumerate() {
+        let v = w.u16(corners + c * 8) | w.u16(corners + c * 8 + 4) << 16;
+        w.w32(p + 8 + k as u32 * 4, v);
+    }
+    done(w);
+}
+/// Texture page number for a colour depth, blend mode and position.
+pub fn texture_page(depth: u32, blend: u32, x: u32, y: u32) -> u32 { (depth & 3) << 7 | (blend & 3) << 5 | (y & 0x100) >> 4 | (x & 0x3ff) >> 6 | (y & 0x200) << 2 }
+/// Palette number for a position.
+pub fn palette_id(x: u32, y: u32) -> u32 { (y << 6 | x >> 4 & 0x3f) & 0xffff }
+/// Palette of an image, found by walking its blocks. (0x80050b94)
+pub fn image_palette(w: &mut impl Host, mut p: u32) -> i32 {
+    while p != 0 {
+        let v = w.r32(p);
+        if v & 0xf7 == 0x23 { let (x, y) = (w.i16(p + 12), w.i16(p + 14)); return palette_id(x as u32, y as u32) as i16 as i32; }
+        p = if v & 0xffff_ff00 == 0 { 0 } else { p.wrapping_add((v as i32 >> 8) as u32) };
+    }
+    0
+}
+/// Textured four-cornered shape: packed corner positions and texture positions. (0x80050c38)
+pub fn image_quad(w: &mut impl Host, image: u32, xy: [u32; 4], uv: [u32; 4], flags: u32) {
+    let p = slot(w);
+    w.w8(p + 3, 9);
+    w.w32(p + 4, flags | 0x2d00_0000);
+    let pal = image_palette(w, image) as u32;
+    let (x, y) = (w.u16(image + 12), w.u16(image + 14));
+    let page = (y & 0x100) << 12 | (x & 0x3ff) << 10 | (y & 0x200) << 18;
+    for (k, v) in [xy[0], uv[0] | pal << 16, xy[1], uv[1] | page, xy[3], uv[3], xy[2], uv[2]].into_iter().enumerate() { w.w32(p + 8 + k as u32 * 4, v); }
+    done(w);
+}
+pub fn image_quad_at(w: &mut impl Host, image: u32, xy: u32, uv: u32, flags: u32) {
+    let xy = [0, 4, 8, 12].map(|k| w.r32(xy + k));
+    let uv = [0, 4, 8, 12].map(|k| w.r32(uv + k));
+    image_quad(w, image, xy, uv, flags);
+}
+/// Part of an image at a screen position. (0x80050dbc)
+pub fn image_part(w: &mut impl Host, x: u32, y: u32, image: u32, u: u32, v: u32, wide: u32, high: u32) {
+    let quad = |x: u32, y: u32, up: u32| {
+        let (y0, y1) = (y.wrapping_mul(up), y.wrapping_mul(up).wrapping_add(high.wrapping_mul(up)));
+        [x | y0, x.wrapping_add(wide) | y0, x.wrapping_add(wide) | y1, x | y1]
+    };
+    image_quad(w, image, quad(x, y, 0x1_0000), quad(u, v, 0x100), 0x200_0000);
+}
+
+// Text state.
+const PEN_X: u32 = 0x8008_8d54;
+const PEN_Y: u32 = 0x8008_8d58;
+const OFF_X: u32 = 0x8008_8d5c;
+const OFF_Y: u32 = 0x8008_8d60;
+const ASCENT: u32 = 0x8008_8d6c;
+const DESCENT: u32 = 0x8008_8d70;
+const GLYPHS: u32 = 0x8008_8dc4;
+const GLYPH: u32 = 0x8008_8dd4;
+const IMAGE: u32 = 0x8008_8dd8;
+/// Hooks for drawing one glyph and reading one character.
+const DRAW: u32 = 0x8008_8de4;
+const READ: u32 = 0x8008_8df0;
+const LEFT_MARGIN: u32 = 0x8007_e50c;
+
+/// Pick the palette row for text. (0x80050b78)
+pub fn text_colour(w: &mut impl Host, k: u32) { let v = w.u16(0x8007_e18c).wrapping_add(k); w.w16(0x8008_8d32, v as u16); }
+/// (0x80051b10)
+pub fn move_pen(w: &mut impl Host, x: i32, y: i32) { w.set(PEN_X, x); w.set(PEN_Y, y); }
+/// Bits per pixel class of a font image. (0x80050c10)
+pub fn pixels_per_unit(w: &mut impl Host, p: u32) -> u32 { if w.r8(p) == b'D' { 1 } else { 4 } }
+/// (0x80051008)
+pub fn draw_glyphs_normally(w: &mut impl Host) { w.w32(DRAW, 0x8005_0dbc); }
+/// Make a font current. (0x800519e8)
+pub fn use_font(w: &mut impl Host, f: u32) {
+    w.w32(0x8008_8dcc, 100);
+    let v = [0x10, 0x11, 0x12, 0x13].map(|k| w.i8(f + k));
+    for (a, x) in [(OFF_X, v[0]), (OFF_Y, v[1]), (ASCENT, v[2]), (DESCENT, v[3]), (0x8008_8d74, v[2] + v[3]), (0x8008_8d78, v[2] + v[3]), (0x8008_8d68, 1)] { w.set(a, x); }
+    let image = f + w.r32(f + 0x1c);
+    let (n, g) = (w.u16(f + 10), f + w.r32(f + 0x14));
+    let unit = pixels_per_unit(w, image);
+    let wide = w.i16(image + 4);
+    let pitch = wide.wrapping_mul(unit as i32).wrapping_add(0x1f) & !0x1f;
+    for (a, x) in [(GLYPHS, n), (GLYPH, g), (0x8008_8dd0, f), (IMAGE, image), (0x8008_8d64, unit), (READ, 0x8005_147c), (0x8008_8dc8, (pitch >> 3) as u32)] { w.w32(a, x); }
+    draw_glyphs_normally(w);
+}
+/// Glyphs are 11 bytes long, so their 16-bit fields can sit at odd addresses.
+fn field(w: &mut impl Host, a: u32) -> u32 { w.u8(a) | w.u8(a + 1) << 8 }
+/// Order of two character codes. (0x80051494)
+pub fn compare_codes(w: &mut impl Host, a: u32, b: u32) -> i32 { field(w, a) as i32 - field(w, b) as i32 }
+/// Address of a character's glyph, or 0. (0x80051568)
+///
+/// The first guess reads past a short font's table, as the original does.
+pub fn glyph(w: &mut impl Host, code: u32) -> u32 {
+    let table = w.r32(GLYPH);
+    let size = GLYPH_SIZE as u32;
+    let guess = table.wrapping_add(code.wrapping_sub(0x20).wrapping_mul(size));
+    if field(w, guess) == code { return guess; }
+    let (mut base, mut n) = (table, w.i32(GLYPHS));
+    while n != 0 {
+        let mid = base.wrapping_add((n >> 1) as u32 * size);
+        match (code & 0xffff).cmp(&field(w, mid)) {
+            std::cmp::Ordering::Equal => return mid,
+            std::cmp::Ordering::Greater => { base = mid + size; n -= 1; }
+            _ => {}
+        }
+        n >>= 1;
+    }
+    0
+}
+/// Next character of a string. (0x8005147c)
+pub fn next_char(w: &mut impl Host, s: u32) -> u32 { let p = w.r32(s); let c = w.u8(p); w.w32(s, p + 1); c }
+/// Read through the current reader; `s` moves on.
+fn read(w: &mut impl Host, reader: u32, s: &mut u32) -> i32 {
+    if reader == 0x8005_147c { *s += 1; return w.u8(*s - 1) as i32; }
+    let f = w.push(8);
+    w.w32(f, *s);
+    let c = w.call(reader, &[f]);
+    *s = w.r32(f);
+    w.pop(8);
+    c as i32
+}
+/// Draw text at the pen. (0x800515e4)
+pub fn text(w: &mut impl Host, mut s: u32) {
+    let (reader, draw) = (w.r32(READ), w.r32(DRAW));
+    let (ox, oy) = (w.i32(OFF_X), w.i32(OFF_Y));
+    let (mut x, mut y) = (w.i32(PEN_X).wrapping_add(ox), w.i32(PEN_Y).wrapping_add(oy));
+    let space = match glyph(w, 0x20) { 0 => 0, g => w.i8(g + 8) };
+    loop {
+        let c = read(w, reader, &mut s);
+        if c > 0x20 {
+            let g = glyph(w, c as u32);
+            if g == 0 { continue; }
+            let image = w.r32(IMAGE);
+            let (gx, gy) = (x.wrapping_add(w.i8(g + 9)) as u32, y.wrapping_add(w.i8(g + 10)) as u32);
+            let (u, v, wide, high) = (field(w, g + 4), field(w, g + 6), w.u8(g + 2), w.u8(g + 3));
+            if draw == 0x8005_0dbc { image_part(w, gx, gy, image, u, v, wide, high); } else { w.call(draw, &[gx, gy, image, u, v, wide, high]); }
+            x = x.wrapping_add(w.i8(g + 8));
+            continue;
+        }
+        if c == 0 { break; }
+        x = x.wrapping_add(space);
+        if c == 10 { y = y.wrapping_add(w.i32(ASCENT)).wrapping_add(w.i32(DESCENT)); x = w.i32(LEFT_MARGIN); }
+    }
+    let (ox, oy) = (w.i32(OFF_X), w.i32(OFF_Y));
+    move_pen(w, x.wrapping_sub(ox), y.wrapping_sub(oy));
+}
+/// Left, top, width and tallest glyph of the text about to be drawn.
+fn measure_from_pen(w: &mut impl Host, mut s: u32, limit: i32) -> [i32; 4] {
+    let x = w.i32(PEN_X).wrapping_add(w.i32(OFF_X));
+    let y = w.i32(PEN_Y).wrapping_sub(w.i32(ASCENT)).wrapping_add(w.i32(OFF_Y));
+    let (mut wide, mut high, mut top, mut left) = (0i32, 0, 100_000, limit);
+    loop {
+        let reader = w.r32(READ);
+        let c = read(w, reader, &mut s);
+        if c == 0 || left <= 0 { break; }
+        let g = glyph(w, c as u32);
+        if g != 0 {
+            wide = wide.wrapping_add(w.i8(g + 8));
+            high = high.max(w.u8(g + 3) as i32);
+            top = top.min(w.i8(g + 10));
+        }
+        left -= 1;
+    }
+    [x, y.wrapping_add(top), wide, high]
+}
+/// (0x80051810)
+pub fn measure(w: &mut impl Host, s: u32, limit: i32, x: u32, y: u32, wide: u32, high: u32) {
+    let v = measure_from_pen(w, s, limit);
+    for (p, v) in [x, y, wide, high].into_iter().zip(v) { w.set(p, v); }
+}
+/// (0x80051990)
+pub fn width_of(w: &mut impl Host, s: u32, limit: i32) -> i32 { measure_from_pen(w, s, limit)[2] }
+/// (0x800519c8)
+pub fn width(w: &mut impl Host, s: u32) -> i32 { width_of(w, s, 0x200) }
+/// (0x80051768)
+pub fn text_at(w: &mut impl Host, s: u32, x: i32, y: i32) { move_pen(w, x, y); text(w, s); }
+/// Centre text of a known width. (0x800506fc)
+pub fn text_centred_by(w: &mut impl Host, s: u32, x: i32, y: i32, wide: i32) { text_at(w, s, x.wrapping_sub(wide >> 1), y); }
+/// (0x800506a8)
+pub fn text_centred(w: &mut impl Host, s: u32, x: i32, y: i32) { let n = width(w, s); text_centred_by(w, s, x, y, n); }
+/// Centred text with a drop shadow; `wide` below 1 means measure it. (0x800373a8)
+pub fn text_shadowed(w: &mut impl Host, s: u32, x: i32, y: i32, wide: i32, colour: u32) {
+    let one = |w: &mut _, d: i32| if wide < 1 { text_centred(w, s, x.wrapping_add(d), y.wrapping_add(d)) } else { text_centred_by(w, s, x.wrapping_add(d), y.wrapping_add(d), wide) };
+    let d = w.i32(0x8007_e0e0);
+    if d != 0 { text_colour(w, 3); one(w, d); }
+    text_colour(w, colour);
+    one(w, 0);
+}

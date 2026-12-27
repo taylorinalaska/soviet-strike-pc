@@ -67,6 +67,10 @@ pub struct Machine {
     /// Set if code under comparison touched a hardware register.
     #[serde(skip)]
     pub touched_io: bool,
+    /// Trial run of a native function: give up (by unwinding) on any hardware or BIOS access,
+    /// or once this cycle count is passed.
+    #[serde(skip)]
+    pub trial: Option<u64>,
     #[serde(skip)]
     pub trace: Option<std::collections::HashMap<u32, u64>>,
 }
@@ -86,7 +90,7 @@ impl Machine {
             ram, scratch: vec![0; 1024], gte: Default::default(), gpu: gpu::Gpu::new(), spu: spu::Spu::new(),
             cd: cd::Cd::new(disc), mdec: Default::default(), dma: Default::default(), timers: Default::default(),
             istat: 0, imask: 0, cyc: 0, next_tick: 0, next_line: LINE_CYC, next_sample: 768, line: 0, frame: 0,
-            bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false,
+            bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false, trial: None,
         }
     }
     pub(crate) fn note_sr(&mut self) { if self.sr_log.len() == 12 { self.sr_log.pop_front(); } self.sr_log.push_back((self.cyc, self.pc, self.r[31], self.sr)); }

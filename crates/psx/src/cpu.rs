@@ -42,6 +42,15 @@ impl Machine {
             }
         }
     }
+    /// Call a function the way the game would: the native replacement if there is one.
+    pub fn call_any(&mut self, addr: u32, args: &[u32]) -> u32 {
+        let native = if self.trial.is_some() { None } else { self.hooks.get(&addr).copied() };
+        let Some(h) = native else { return self.call_guest(addr, args) };
+        for (i, a) in args.iter().take(4).enumerate() { self.r[4 + i] = *a; }
+        self.hook_addr = addr;
+        h(self);
+        self.r[2]
+    }
     /// Call guest code from the host and run it to completion.
     pub fn call_guest(&mut self, addr: u32, args: &[u32]) -> u32 {
         const STOP: u32 = 0x1fbf_fff0;
@@ -50,7 +59,10 @@ impl Machine {
         self.r[31] = STOP;
         self.pc = addr;
         self.npc = addr.wrapping_add(4);
-        while self.pc != STOP && self.fault.is_none() { self.step(); }
+        while self.pc != STOP && self.fault.is_none() {
+            self.step();
+            if self.trial.is_some_and(|end| self.cyc > end) { self.give_up_if_trial(); }
+        }
         self.commit_load();
         (self.pc, self.npc, self.r[31]) = save;
         self.r[2]

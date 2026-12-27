@@ -195,6 +195,7 @@ impl Machine {
     }
 
     fn io_read(&mut self, p: u32, n: u32) -> u32 {
+        self.give_up_if_trial();
         self.cyc += 3;
         self.touched_io = true;
         match p {
@@ -230,6 +231,7 @@ impl Machine {
         }
     }
     fn io_write(&mut self, p: u32, v: u32, n: u32) {
+        self.give_up_if_trial();
         match p {
             0x1f80_1070 => self.istat &= v,
             0x1f80_1074 => self.imask = v & 0x7ff,
