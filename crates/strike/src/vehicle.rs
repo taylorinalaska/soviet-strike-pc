@@ -3,7 +3,7 @@ use crate::{host::Host, land, list, math, matrix, motion, object::{self, method,
 
 const CLOCK: u32 = 0x8007_e694;
 const PLAYER: u32 = 0x8007_e170;
-const CAMERA_TARGET: u32 = 0x800a_18d8;
+const CAMERA_TARGET: u32 = 0x800a_18dc;
 const IDLE: u32 = 0x800;
 const NO_ROUTE: u32 = 0xf000_0000;
 const fn name(b: &[u8; 4]) -> u32 { u32::from_be_bytes(*b) }

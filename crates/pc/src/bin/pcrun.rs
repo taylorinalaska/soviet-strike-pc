@@ -1,6 +1,7 @@
 //! Play without a window, as fast as possible: pcrun <project dir> <last frame> <picture every n frames, 0 never> <out dir> "<frame>:<hex buttons>,..."
 //! The scripts are those of the reference machine's run.exe. SAVES= is the folder of saved games (else <out dir>/saves).
-//! POKE="frame:addr[.size]=value,..." (hex; `*addr` follows a pointer) forces situations; goto=KIND/use/n moves the helicopter to an object.
+//! POKE="frame:addr[.size]=value,..." (hex; `*addr` follows a pointer) forces situations; goto=KIND/use/n moves the helicopter to an object;
+//! `win` marks every mission as done, `lose=k` fails the campaign for reason k (from 1), `home` goes to the base.
 use pc::Pc;
 use std::{fs, path::{Path, PathBuf}};
 use strike::host::Host;
@@ -52,6 +53,26 @@ fn objects(m: &Pc) -> Vec<(u32, String, u32, [u32; 3])> {
     }).collect()
 }
 fn poke(m: &mut Pc, c: &str) {
+    if c == "win" {
+        // Every mission of the campaign counts as done.
+        let (n, t) = (m.r32(0x8008_8850), m.r32(0x8008_8854));
+        for k in 0..n { m.w8(t + k * 4, 0); }
+        println!("frame {}: {n} counters done", m.frame);
+        return;
+    }
+    if let Some(k) = c.strip_prefix("lose=") {
+        // The campaign has failed for reason number k, as mission action 0x38 does it.
+        let (s, v) = (m.r32(0x8007_e6ec), m.r32(0x8007_52a4 + k.parse::<u32>().unwrap() * 4));
+        m.w32(s + 0x14, v);
+        println!("frame {}: lost, {v:x}", m.frame);
+        return;
+    }
+    if c == "home" {
+        let Some((o, kind, _, p)) = objects(m).into_iter().find(|o| o.1 == "ZONE" && o.2 & 0x80_0000 != 0) else { println!("no home"); return };
+        println!("frame {}: home, {kind} {o:08x}", m.frame);
+        for (a, v) in [(0x8008_3684, p[0]), (0x8008_3688, p[1] + 0x4_0000), (0x8008_368c, p[2]), (0x8008_36b8, 0), (0x8008_36bc, 0), (0x8008_36c0, 0)] { m.w32(a, v); }
+        return;
+    }
     let (what, v) = c.split_once('=').unwrap();
     if what == "goto" {
         let mut v = v.split('/');

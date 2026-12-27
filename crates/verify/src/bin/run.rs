@@ -6,7 +6,7 @@
 //! PACE=percent changes how long original instructions take (100 is normal), to see what depends on speed.
 //! POKE="frame:change,..." forces situations. Changes: `addr=value` (hex; `addr.1` or `addr.2` for
 //! bytes or halves, `*addr` to follow a pointer) and `goto=KIND/use[/n]`, which moves the helicopter to the
-//! nth object of that kind with that use number. WHERE=1 lists such objects at the end.
+//! nth object of that kind with that use number. `win` marks every mission as done, `lose=k` fails the campaign for reason k (from 1), `home` goes to the base. WHERE=1 lists such objects at the end.
 //! Input script: "frame:hexbuttons,..." each held until the next entry.
 use psx::{cd::Disc, Machine};
 use std::{fs, path::Path};
@@ -108,6 +108,26 @@ fn objects(m: &Machine) -> Vec<(u32, String, u32, [u32; 3])> {
     }).collect()
 }
 fn poke(m: &mut Machine, c: &str) {
+    if c == "win" {
+        // Every mission of the campaign counts as done.
+        let (n, t) = (m.ram_r32(0x8008_8850), m.ram_r32(0x8008_8854));
+        for k in 0..n { m.write8(t + k * 4, 0); }
+        println!("frame {}: {n} counters done", m.frame);
+        return;
+    }
+    if let Some(k) = c.strip_prefix("lose=") {
+        // The campaign has failed for reason number k, as mission action 0x38 does it.
+        let (s, v) = (m.ram_r32(0x8007_e6ec), m.ram_r32(0x8007_52a4 + k.parse::<u32>().unwrap() * 4));
+        m.write32(s + 0x14, v);
+        println!("frame {}: lost, {v:x}", m.frame);
+        return;
+    }
+    if c == "home" {
+        let Some((o, kind, _, p)) = objects(m).into_iter().find(|o| o.1 == "ZONE" && o.2 & 0x80_0000 != 0) else { println!("no home"); return };
+        println!("frame {}: home, {kind} {o:08x}", m.frame);
+        for (a, v) in [(0x8008_3684, p[0]), (0x8008_3688, p[1] + 0x4_0000), (0x8008_368c, p[2]), (0x8008_36b8, 0), (0x8008_36bc, 0), (0x8008_36c0, 0)] { m.write32(a, v); }
+        return;
+    }
     let (what, v) = c.split_once('=').unwrap();
     if what == "goto" {
         let mut v = v.split('/');

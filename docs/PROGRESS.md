@@ -31,7 +31,7 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 - Build: `. tools/env.sh; cargo build --release` (bash)
 - Play the PC game: `target/release/soviet-strike.exe .` (needs only `rom/`; saves go to `saves/`)
 - The same without a window, scripted: `target/release/pcrun.exe . <last frame> <screenshot every> <out dir> "<frame>:<hex buttons>,..."`,
-  env `SAVES=`, `POKE=`. It always starts cold. `bash tools/play_all.sh` plays 33 stretches in about a minute and a half; look at its pictures too.
+  env `SAVES=`, `POKE=`. It always starts cold. `bash tools/play_all.sh` plays 41 stretches in about two minutes; look at its pictures too.
 - `python -I tools/gaps.py`: functions that the original's data points to and the PC game lacks (should print nothing)
 - Play on the reference machine: `target/release/play.exe .` (`--state states/m1_fly.st` starts in mission 1, `--native` uses native code)
 - Headless: `target/release/run.exe . <last frame> <screenshot every> <out dir> "<frame>:<hex buttons>,..."`
@@ -49,11 +49,13 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/strike/src/tables.rs` (address, module::function(argument numbers),
    is the result checked) and the names to docs/symbols.tsv. Both overlays share their addresses, so the front end's functions are listed
    without the top bit (0009xxxx); its modules are named in `FEND` in that script.
-3. Run `bash tools/check.sh` (ten to twenty minutes). It plays 49 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
+3. Run `bash tools/check.sh` (ten to twenty minutes). It plays 57 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
    people pickup and landing, two raids; title; missions 2 to 5: a raid and a pickup each) and compares every call. Done means compared and never different; it writes docs/checked.txt.
 4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
 5. Also play it with `NATIVE=use` and compare pictures.
+6. `python tools/explore.py <seed> <runs> [frames]` plays at random in all campaigns and compares every call. Rare paths hide faults: the test
+   whether a target is off screen (80049c04) read the camera's place 4 bytes too early and still matched some 137,000 calls before one differed.
 
 Functions that reach the graphics library are compared with the library replaced by a recorder (`LIBRARY` and `imitate` in
 crates/verify/src/lib.rs): the order of calls, their arguments, and the full contents of every drawing list and uploaded
@@ -64,7 +66,7 @@ the harness's return address, and the unused word after a message table's end ma
 
 ## Status
 - [x] Disc extraction, overlay addresses, full decompile, SDK function names
-- [x] Reference machine: intro, menus and mission 1 run and are playable. Missions 2 to 5 start and can be flown. Saving and loading work. Finishing a mission and the ending are not tested.
+- [x] Reference machine: intro, menus and mission 1 run and are playable. Missions 2 to 5 start and can be flown. Saving and loading work. Every campaign can be finished (missions marked as done by the test), up to the ending.
 - [x] Save states (exact replay), comparison harness, playable window
 - [~] File formats: containers read for all 88 tagged and .RES files (crates/strike/src/data.rs, docs/FORMATS.md). Contents mostly not decoded.
 - [~] Native rewrite: run tools/progress.py
@@ -92,7 +94,12 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- Next: finish missions (win, fly home, next campaign, ending), in both versions, and compare.
+- Next: win campaigns by really doing their missions (so far they are marked as done), then PC features.
+- Ends of a campaign, played in both versions with the same result: won (landing at home, news film, next campaign and its password), the
+  ending film after the fifth and back to the first, lost by a failed objective (a spoken message or a news film, then the same campaign
+  again). Passengers get off at a zone of their kind. For tests `POKE=` knows `win` (all counters 0), `lose=k` and `home`.
+  `python tools/play_chain.py` plays all five campaigns in one sitting with the PC game, to the ending.
+- How a campaign is won: every counter at 80088850 is 0 (`level::all_done`), then land on the home zone (flag 0x800000).
 - The PC game (crates/pc) runs with no original code: menus, films, saves, pause screen, all five campaigns flying and fighting.
   From a cold start its intro and menu pictures equal native play on the reference machine (0.0 to 0.7 of 255 mean difference); in flight
   both drift apart slowly because frames end at slightly other moments. Loudness per 5 seconds follows it too.
@@ -100,8 +107,10 @@ the harness's return address, and the unused word after a message table's end ma
   reading the frame counter moves it by 32 samples, so loops that poll it get on. Sound is made sample by sample as the clock moves.
 - The PC game still keeps the original's memory layout: 2 MB of bytes with the original's addresses, filled from the program file on the
   user's disc, and calls through addresses. That keeps it comparable. Real Rust data and file formats replace it step by step later.
-- Scripts that jump the helicopter about (`goto`) outrun the loading of ground textures in mission 4: scrambled tiles. The original
-  does the same. With an open call from Nick, the pause screen waits on its bare map until a button is pressed; so does the original.
+- The bright green ground in campaign 4 is the game's own artwork, not a fault: the packed pictures of those tiles hold an even, strong
+  green (colour averages about -240 and -200) under varying brightness. An earlier note here blamed the test's jumps; that was wrong.
+  A few single tiles of coloured noise after a `goto` jump were seen in the original too and were not looked into.
+- With an open call from Nick, the pause screen waits on its bare map until a button is pressed; so does the original.
 - Sound library (soundchip.rs: chip, sound memory; voices.rs: banks, voices, tick) is native. It reaches the chip through
   `Host::sound_read`, `sound_write`, `sound_send` and `sound_take`; the chip itself is chips/spu.rs, which the PC game keeps as
   its mixer. `NATIVE=draw` compares it too: chip registers, all sound memory, every voice, written memory and result, with the chip
@@ -153,5 +162,5 @@ the harness's return address, and the unused word after a message table's end ma
   armour when the machine runs at 30 to 100 percent of the normal time per instruction (`PACE`), and native play with 466 to 736.
 - Played natively from a cold start: intro films, menus, saving, loading, formatting a card, credits, idle film, into mission 1, and
   losing the last life with its message and the way back to the menus. Pictures match the original except for timing and random clips.
-- Not tested: finishing any mission, letting passengers off, endings, the hidden films of
+- Not tested: winning by really doing the missions, the hidden films of
   the save page, sound by ear, the window and a gamepad by hand.

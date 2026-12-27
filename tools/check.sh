@@ -51,6 +51,16 @@ run story m1_fly.st 8000 "6000:0,7800:10" "6050:8007e098.4=2,6050:8007e094.4=1" 
 run story2 m4_fly.st 7900 "0:0,7800:10" "5650:8007e098.4=a,5650:8007e094.4=1" &
 run over m1_fly.st 7300 "6000:0" "6010:*8007e6ec.1=0,6011:80083786.2=1" &
 wait
+# Passengers get off; each campaign won (all missions marked as done, then home), the ending; a campaign lost.
+run drop m1_fly.st 9000 "6000:0,8800:10" "6010:goto=DUDE/3/49,6900:goto=ZONE/4/3" &
+run win1 m1_fly.st 9000 "6000:0" "6050:win,6100:home" &
+run win2 m2_fly.st 8500 "0:0" "5700:win,5750:home" &
+run win3 m3_fly.st 8500 "0:0" "5700:win,5750:home" &
+run win4 m4_fly.st 8500 "0:0" "5700:win,5750:home" &
+run win5 m5_fly.st 10000 "0:0" "5700:win,5750:home" &
+run lose1 m1_fly.st 9000 "6000:0,8000:8,8010:0" "6050:lose=2,6100:home" &
+run lose4 m4_fly.st 9000 "0:0,8000:8,8010:0" "5650:lose=3,5700:home" &
+wait
 # The drawing library, picture decoder and sound library, compared by what the chips hold afterwards.
 draw() { LOAD=states/$2 NATIVE=draw timeout 1500 ./target/release/run.exe . $3 0 $out/$1 "$4" > $out/$1.txt 2>&1 || echo "$1 did not finish"; }
 keys() { grep "^run $1 " tools/check.sh | cut -d'"' -f2; }
