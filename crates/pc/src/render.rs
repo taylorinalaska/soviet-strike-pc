@@ -63,12 +63,54 @@ pub struct Renderer {
     /// For a format: a picture smoothly enlarged, one with square pixels, and one over others.
     formats: Vec<(TextureFormat, [RenderPipeline; 3])>,
     filter: Sampler,
+    /// Work the graphics card has not finished, oldest first.
+    busy: std::collections::VecDeque<SubmissionIndex>,
     vertices: Vec<u8>,
     uploads: Vec<u8>,
     steps: Vec<Step>,
 }
 
+/// What the game drew and no one has shown yet, frame by frame. When the graphics card is slower than the game, frames that a newer one
+/// replaces are left out, so that this never grows without end.
+#[derive(Default)]
+pub struct Pending { frames: std::collections::VecDeque<Vec<Event>>, /** Too much was left out: the renderer must be told everything again. */ pub lost: bool, pub left_out: u64 }
+impl Pending {
+    /// Frames kept while no one shows them at all, about two seconds.
+    const MOST: usize = 120;
+    pub fn push(&mut self, new: Vec<Event>) {
+        if let Some(k) = whole(&new) {
+            for f in &mut self.frames {
+                if whole(f) != Some(k) { continue; }
+                f.retain(|e| !matches!(e, Event::Shape(_)));
+                self.left_out += 1;
+            }
+        }
+        self.frames.push_back(new);
+        if self.frames.len() > Self::MOST { self.frames.clear(); self.lost = true; }
+    }
+    pub fn take(&mut self) -> Vec<Event> { self.frames.drain(..).flatten().collect() }
+}
+/// The picture that a frame draws anew from edge to edge, as every one in flight does: it has many shapes of the world, all in one picture.
+fn whole(f: &[Event]) -> Option<usize> {
+    let (mut world, mut at) = (0, None);
+    for e in f {
+        let Event::Shape(s) = e else { continue };
+        let k = PICTURES.iter().position(|p| s.clip[0] >= p[0] && s.clip[1] >= p[1] && s.clip[2] < p[0] + WIDE && s.clip[3] < p[1] + HIGH)?;
+        if at.is_some_and(|a| a != k) { return None; }
+        at = Some(k);
+        world += s.corners.iter().all(|c| c.depth > 0.0) as usize;
+    }
+    if world >= 100 { at } else { None }
+}
+
 impl Renderer {
+    /// Wait until the card has at most one picture left to finish. Without this the library takes work without end, and memory with it.
+    pub fn catch_up(&mut self) {
+        while self.busy.len() > 1 {
+            let i = self.busy.pop_front();
+            let _ = self.device.poll(PollType::Wait { submission_index: i, timeout: Some(std::time::Duration::from_secs(2)) });
+        }
+    }
     pub fn new(adapter: &Adapter, look: Look) -> Result<Renderer, Error> {
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor { required_limits: Limits { max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d, ..Default::default() }, ..Default::default() }))?;
         let shapes = device.create_shader_module(include_wgsl!("shapes.wgsl"));
@@ -86,7 +128,7 @@ impl Renderer {
         let scene = device.create_bind_group(&BindGroupDescriptor { label: Some("scene"), layout: &scene_layout, entries: &[
             BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }, BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&view) }] });
         let filter = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..Default::default() });
-        let mut r = Renderer { device, queue, look, memory, uniform, scene, twins: vec![], paints: vec![], shapes, scene_layout, show_layout, formats: vec![], filter, vertices: vec![], uploads: vec![], steps: vec![] };
+        let mut r = Renderer { device, queue, look, memory, uniform, scene, twins: vec![], paints: vec![], shapes, scene_layout, show_layout, formats: vec![], filter, busy: Default::default(), vertices: vec![], uploads: vec![], steps: vec![] };
         r.set_up();
         Ok(r)
     }
@@ -364,9 +406,10 @@ impl Renderer {
             let at = fit(WIDE as f32, HIGH as f32);
             self.put(&mut e, &bind, to, format, at, 2);
         }
-        self.queue.submit([e.finish()]);
+        let done = self.queue.submit([e.finish()]);
+        self.busy.extend(done);
     }
-    pub fn show(&self, t: SurfaceTexture) { self.queue.present(t) }
+    pub fn show(&mut self, t: SurfaceTexture) { self.queue.present(t) }
     fn picture(&self, w: u32, h: u32, data: &[u8]) -> BindGroup {
         let t = self.texture(w, h, 1, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
         self.queue.write_texture(t.as_image_copy(), data, TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None }, t.size());

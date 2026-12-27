@@ -36,14 +36,16 @@ fn play() {
         pc::render::Renderer::new(&card, look).unwrap()
     });
     let mut spent = std::time::Duration::ZERO;
+    let mut last: Vec<f64> = vec![];
     pc.run(move |p| {
         if let Some(r) = &mut fine {
             let t = std::time::Instant::now();
             r.draw(&std::mem::take(&mut p.gpu.record.as_mut().unwrap().events));
             r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             spent += t.elapsed();
+            if p.frame + 300 >= frames { last.push(t.elapsed().as_secs_f64() * 1000.0); }
             if every > 0 && p.frame % every == 0 { if let Some((0, y, false)) = p.gpu.shown() { let l = r.look(); save(&dir.join(format!("g{:06}.png", p.frame)), l.width as usize, l.height as usize, &r.grab((y / 240) as usize)); } }
-            if p.frame + 1 == frames { println!("drawing took {:.2} ms a frame", spent.as_secs_f64() * 1000.0 / frames as f64); }
+            if p.frame + 1 == frames { last.sort_by(f64::total_cmp); println!("drawing took {:.2} ms a frame; the last 300: middle {:.2}, one in twenty over {:.2}, longest {:.2}", spent.as_secs_f64() * 1000.0 / frames as f64, last[last.len() / 2], last[last.len() * 19 / 20], last[last.len() - 1]); }
         }
         all.borrow_mut().append(&mut p.audio);
         if every > 0 && p.frame % every == 0 { shot(p, &dir.join(format!("f{:06}.png", p.frame))); }

@@ -3,16 +3,19 @@
 //! The game runs on a thread of its own at its own pace. This one has the window: it draws what the game drew since last time, and
 //! keeps the keys. F10 or Escape opens the options, Alt+Enter or F11 switches full screen.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use chips::gpu::{Event, Record};
-use pc::{options::{Options, Press, Then}, render::{self, Look, Renderer, Source}, settings::Settings, Pc};
+use chips::gpu::Record;
+use pc::{options::{Options, Press, Then}, render::{self, Look, Pending, Renderer, Source}, settings::Settings, Pc};
 use std::{collections::{HashSet, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex}, time::{Duration, Instant}};
 use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::{ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
     keyboard::{KeyCode, PhysicalKey}, window::{Fullscreen, Window, WindowId}};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Sound = Arc<Mutex<VecDeque<[i16; 2]>>>;
-/// Longest wait of sound for the speakers, in samples (a tenth of a second and a bit).
+/// Longest wait of sound for the speakers, in samples (a tenth of a second and a bit), and the usual one, which covers late frames.
 const SOUND_AHEAD: usize = 6000;
+const SOUND_READY: usize = 2600;
+/// How often the speakers ran out of sound while the game was running.
+static SILENCES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// What is on the screen: nothing, one of the game's two pictures, or bytes (width, height, RGB).
 #[derive(Default)]
@@ -20,7 +23,7 @@ enum Shown { #[default] Black, Fine(usize), Bytes(usize, usize, Vec<u8>) }
 /// Between the two threads.
 #[derive(Default)]
 struct Shared {
-    events: Vec<Event>,
+    events: Pending,
     shown: Shown,
     /// Buttons down now, extra picture on each side, whether the fine picture is wanted.
     pad: u16,
@@ -39,11 +42,18 @@ type Link = Arc<(Mutex<Shared>, Condvar)>;
 #[derive(Debug, Clone, Copy)]
 enum Note { Frame, End }
 
+/// `soviet-strike.log` in the game's folder: a window program has no other place for its last words.
+static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+fn note(text: &str) {
+    use std::io::Write;
+    eprintln!("{text}");
+    if let Some(f) = LOG.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { let _ = writeln!(f, "{text}"); }
+}
 /// Warnings of the graphics and window libraries go to the error output.
 struct Warnings;
 impl log::Log for Warnings {
     fn enabled(&self, m: &log::Metadata) -> bool { m.level() <= log::Level::Warn }
-    fn log(&self, r: &log::Record) { if self.enabled(r.metadata()) { eprintln!("{} {}: {}", r.level(), r.target(), r.args()); } }
+    fn log(&self, r: &log::Record) { if self.enabled(r.metadata()) { note(&format!("{} {}: {}", r.level(), r.target(), r.args())); } }
     fn flush(&self) {}
 }
 
@@ -53,6 +63,15 @@ fn main() {
     let number = |name: &str| a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)).and_then(|s| s.parse::<u64>().ok());
     let limit = number("--frames");
     let root = a.first().filter(|s| !s.starts_with("--")).map_or_else(find_root, PathBuf::from);
+    *LOG.lock().unwrap() = std::fs::File::create(root.join("soviet-strike.log")).ok();
+    // The game's thread hands its failure over by itself; the window's thread would just be gone. Closing the game also unwinds, silently.
+    std::panic::set_hook(Box::new(|p| {
+        let text = p.payload().downcast_ref::<String>().cloned().or(p.payload().downcast_ref::<&str>().map(|s| s.to_string()));
+        let Some(text) = text else { return };
+        let place = p.location().map(|l| l.to_string()).unwrap_or_default();
+        note(&format!("stopped at {place}: {text}\n{}", std::backtrace::Backtrace::force_capture()));
+        if std::thread::current().name() == Some("main") { complain(&format!("The game had to stop.\n\n{text}\n\nDetails are in soviet-strike.log.")); }
+    }));
     if let Err(e) = play(root, limit, a.iter().any(|x| x == "--window")) { complain(&e.to_string()); std::process::exit(1); }
 }
 /// The disc is in the current folder, or in the program's or one above it.
@@ -101,7 +120,7 @@ fn play(root: PathBuf, limit: Option<u64>, window: bool) -> Result<(), Error> {
     let failed = app.failed.or(lock(&link).failed.take());
     if limit.is_some() {
         let (t, n) = (app.start.elapsed().as_secs_f64(), lock(&link).frames);
-        std::fs::write(app.root.join("shots/window.txt"), format!("{n} frames in {t:.2} s, {:.2} per second, {} shown\n", n as f64 / t, app.drawn))?;
+        std::fs::write(app.root.join("shots/window.txt"), format!("{n} frames in {t:.2} s, {:.2} per second, {} shown, {} left out, {} silences\n", n as f64 / t, app.drawn, lock(&link).events.left_out, SILENCES.load(std::sync::atomic::Ordering::Relaxed)))?;
     }
     failed.map_or(Ok(()), |e| Err(e.into()))
 }
@@ -116,9 +135,9 @@ fn run_game(root: &Path, link: &Link, note: &EventLoopProxy<Note>, sound: &Sound
     let mut next = Instant::now();
     let (link, note, sound) = (link.clone(), note.clone(), sound.clone());
     pc.run(move |p| {
-        { let mut r = sound.lock().unwrap(); if r.len() < SOUND_AHEAD { r.extend(p.audio.drain(..)); } else { p.audio.clear(); } }
+        { let mut r = sound.lock().unwrap(); r.extend(p.audio.drain(..)); while r.len() > SOUND_AHEAD { r.pop_front(); } }
         let mut s = lock(&link);
-        if let Some(r) = &mut p.gpu.record { s.events.append(&mut r.events); }
+        if let Some(r) = &mut p.gpu.record { s.events.push(std::mem::take(&mut r.events)); }
         s.shown = match p.gpu.shown() {
             None => Shown::Black,
             Some((0, y @ (0 | 240), false)) if p.gpu.record.is_some() && p.gpu.size() == (320, 240) => Shown::Fine(y as usize / 240),
@@ -132,7 +151,8 @@ fn run_game(root: &Path, link: &Link, note: &EventLoopProxy<Note>, sound: &Sound
         p.pad = s.pad;
         p.margin = s.margin;
         if let Some(n) = s.names.take() { p.key_names = n; }
-        if s.sharp != p.gpu.record.is_some() { p.gpu.record = s.sharp.then(Record::everything); }
+        let lost = std::mem::take(&mut s.events.lost);
+        if lost || s.sharp != p.gpu.record.is_some() { p.gpu.record = s.sharp.then(Record::everything); }
         let closing = s.closing;
         drop(s);
         next += frame;
@@ -309,11 +329,12 @@ impl App {
     }
     fn draw(&mut self) {
         let Some(v) = &mut self.view else { return };
+        v.renderer.catch_up();
         let (events, bytes, fine) = {
             let mut s = lock(&self.link);
             let (mut bytes, mut fine) = (None, None);
             match &s.shown { Shown::Black => {} Shown::Fine(k) => fine = Some(*k), Shown::Bytes(w, h, d) => bytes = Some((*w, *h, d.clone())) }
-            (std::mem::take(&mut s.events), bytes, fine)
+            (s.events.take(), bytes, fine)
         };
         v.renderer.draw(&events);
         if !v.ready() { return; }
@@ -351,7 +372,7 @@ impl ApplicationHandler<Note> for App {
         self.look_at_pads(at);
         if self.limit.is_some_and(|n| lock(&self.link).frames >= n) { return at.exit(); }
         // A window out of sight is not redrawn, but its picture must stay up to date.
-        if let Some(v) = self.view.as_mut().filter(|v| v.window.is_minimized() == Some(true)) { let e = std::mem::take(&mut lock(&self.link).events); return v.renderer.draw(&e); }
+        if let Some(v) = self.view.as_mut().filter(|v| v.window.is_minimized() == Some(true)) { v.renderer.catch_up(); let e = lock(&self.link).events.take(); return v.renderer.draw(&e); }
         self.redraw();
     }
     fn about_to_wait(&mut self, at: &ActiveEventLoop) {
@@ -420,13 +441,20 @@ fn start_sound(ring: Sound, volume: Arc<std::sync::atomic::AtomicU32>) -> Result
     if cfg.sample_format() != cpal::SampleFormat::F32 { return Err("unsupported sample format".into()); }
     let cfg: cpal::StreamConfig = cfg.into();
     let (ch, step) = (cfg.channels as usize, 44100.0 / cfg.sample_rate.0 as f64);
-    let (mut pos, mut a, mut b) = (0.0f64, [0f32; 2], [0f32; 2]);
+    let (mut pos, mut a, mut b, mut running) = (0.0f64, [0f32; 2], [0f32; 2], false);
     let s = dev.build_output_stream(&cfg, move |out: &mut [f32], _: &_| {
         let loud = volume.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
         let mut r = ring.lock().unwrap();
+        // The clocks of the game and the speakers differ a little: play up to 0.5 % faster or slower, so that the store stays as it should be.
+        let step = step * (1.0 + (r.len() as f64 / SOUND_READY as f64 - 1.0).clamp(-1.0, 1.0) * 0.005);
+        if !running && r.len() >= SOUND_READY { running = true; }
         for f in out.chunks_mut(ch) {
             pos += step;
-            while pos >= 1.0 { pos -= 1.0; a = b; b = r.pop_front().map_or(b.map(|x| x * 0.995), |s| s.map(|x| x as f32 / 32768.0)); }
+            while pos >= 1.0 { pos -= 1.0; a = b; 
+                let next = if running { r.pop_front() } else { None };
+                if running && next.is_none() { running = false; SILENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+                b = next.map_or(b.map(|x| x * 0.995), |s| s.map(|x| x as f32 / 32768.0));
+            }
             for (i, o) in f.iter_mut().enumerate() { *o = if i < 2 { (a[i] + (b[i] - a[i]) * pos as f32) * loud } else { 0.0 }; }
         }
     }, |e| eprintln!("sound: {e}"), None)?;

@@ -62,7 +62,8 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 - Lessons about showing the picture, on a laptop with an Intel UHD (the screen is connected to it) and a GTX 1650:
   - Drawn on the NVIDIA card, a window stood still for half a second about once a second (about half of the frames shown), with DirectX and
     Vulkan and in every present mode; full screen was fine. So `find_card` takes the card that the window's screen is connected to (`card_of_screen`).
-    The Intel one needs 5.3 ms a frame at 1920x1080 with smooth edges, the NVIDIA one 1.5.
+    In flight at 1920x1080 (300 frames, measured while both cards were busy) the Intel one needs 5 ms a frame with smooth edges and 14 with smooth
+    textures too, at worst 36; the NVIDIA one 3 to 4. An earlier 5.3 here was an average over mostly menus.
   - The Intel card's Vulkan reports success and shows a white window. So DirectX 12 comes first.
   - The library makes a new swap chain for every size, and Windows refused it on F11, often for seconds. So DirectX goes through the composition
     (`Dx12SwapchainKind::DxgiFromVisual`); `View::ready` still asks again if a set-up is refused.
@@ -74,8 +75,11 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
   `WORDS=keys` or `WORDS=pad` switches it on in pcrun.
 - `Host::side` marks flat shapes that belong to an edge of a wide picture: weapons left; fuel, armour, load and attempts right; messages on their own side.
   On the pause screen the readouts stay in the middle, over the map.
-- Open: memory use. Steady at about 345 MB in menus and films and 400 MB in flight, but 737 MB after switching full screen twelve times. Not yet known
-  whether it keeps growing with every switch.
+- The first play by a person (2026-12-27, smooth textures on) crashed in a mission 1 fight: when the graphics card was slower than the game, work for it
+  piled up without end (170 MB a second, 7 GB in a minute). Now `Renderer::catch_up` allows two pictures of work, and `Pending` leaves out
+  flight frames that a newer one replaces. Same fight: 540 MB and steady; three games at once: at most 700 MB, no crash.
+- Sound keeps a store of 2600 samples and plays up to 0.5 % faster or slower to hold it; before, any late frame was heard. shots/window.txt counts silences.
+- Warnings and crashes go to `soviet-strike.log` beside `rom/`, and a crash shows a box. Before, the window's thread died without a word.
 - Not tried: a gamepad, a second screen (moving the window to a screen of another card keeps the first card), computers with other graphics
   cards, sound by ear. The texts about creating a save file were not seen on screen, only tested as words.
 
