@@ -243,3 +243,17 @@ pub fn shadows(w: &mut impl Host, mut o: u32) {
         o = w.r32(o + PART);
     }
 }
+
+/// Something is in the way of a vehicle that does not fight. (0x80033ef8)
+pub fn meet(w: &mut impl Host, o: u32, how: u32, other: u32) -> u32 {
+    if object::kind_flags(w, other) & 1 != 0 { w.bits(o + FLAGS, 0, 0x100); }
+    let dude = { let k = w.r32(other + KIND); w.r32(k) == name(b"DUDE") };
+    if w.r32(o + FLAGS) & 0x800 == 0 && !dude || w.call(0x8003_d7a4, &[o, how, other]) != 0 { return 0; }
+    if dude && (w.r32(other + 0x60) ^ w.r32(o + 0x60)) & 0xfff_ffff == 0 { return 0; }
+    let dt = elapsed(w, o);
+    crate::combat::back_off(w, o, o + 0x84, dt);
+    w.set_vec(o + 0x84, [0; 3]);
+    0
+}
+/// (0x80049b68)
+pub fn speeds(w: &mut impl Host, o: u32, _: u32, out: u32) -> u32 { let v = w.vec(o + 0x84); w.set_vec(out, v); 0 }

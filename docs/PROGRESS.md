@@ -64,10 +64,14 @@ the harness's return address, and the unused word after a message table's end ma
 
 ## Next
 - `python -I tools/coverage.py game shots/tg/trace.tsv` lists what ran and is not ported. Native in the mission game: ground,
-  visible objects, object updates, camera, map streaming decisions, displays, effect sequences, timers and areas, tension
-  level, and the entry point of sound commands. Biggest parts left: mission actions (8002af3c and what it calls), weapons
-  (8004c154, 8004a930, 80024348), people and vehicle logic, the sound update (80024bf4, 8002534c, 80026b5c, 8002703c, 800576e8),
-  ground texture decoding (80039988, 80039d04, 8004b290), alert zones (8004d520), map block loading (800433a8), frame flip
-  (80011a40), then the front end.
-- Not compared yet: calm_music, blocked, detach (never called in the tests); letting passengers off; missions 2 to 5.
-- Compared only a handful of times: sequences placed by length and angles, next_caller, take_last_part, queue.
+  visible objects, object updates, camera, map streaming decisions, displays, effect sequences, timers, areas and alert
+  zones, tension level, mission actions, routes and junctions, weapons and shots, vehicles that fight, people, and the entry
+  point of sound commands. Biggest parts left: the sound update (80024bf4, 8002534c, 80026b5c, 8002703c, 800576e8,
+  80057b24, 8005a274, 80059490), ground texture decoding (80039988, 80039d04, 8004b290), map block loading (800433a8), disc
+  reading (8001c384), frame flip (80011a40), then the front end.
+- A result dropped by native code does not show in the comparison, because during a trial calls go to the original. Two such
+  faults were found (starting an effect, running an action) by searching the call sites. Return values are now compared for
+  every function that has one; keep it that way (`true` in the tables of crates/verify/src/lib.rs).
+- Never run in the tests: the 26 functions check.sh lists first, mostly counting groups, changing routes and junctions from
+  events, decoys and refills. Other missions should reach them.
+- Not tested: missions 2 to 5, letting passengers off, saves, endings, native code in the front end's menus.

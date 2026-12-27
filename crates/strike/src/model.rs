@@ -343,3 +343,13 @@ pub fn draw_piece(w: &mut impl Host, _: u32, material: u32, normal: u32) {
     w.w32(0x8007_e278, 0);
     paint(w, material, p);
 }
+
+/// A new model at the origin. (0x80014fc8)
+pub fn set_up(w: &mut impl Host, m: u32, shape: u32) {
+    unit(w, m + 4);
+    for k in 13..16 { w.w32(m + k * 4, 0xff_0000); }
+    w.w32(m, shape);
+    w.w32(m + 0x40, 0);
+}
+/// No rotation and no movement. (0x80018d84)
+pub fn unit(w: &mut impl Host, m: u32) { matrix::identity(w, m); w.set_vec(m + 0x24, [0; 3]); }

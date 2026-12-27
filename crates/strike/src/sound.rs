@@ -104,3 +104,24 @@ pub fn volumes(w: &mut impl Host, group: u32, v: i32, pan: i32) -> u32 {
     let scale = |x: i32| if v == 0x7f { x } else { let n = x.wrapping_mul(v); (n >> 7) + (n & 0x7f > 0x3f) as i32 };
     (scale(left) << 16 | scale(right)) as u32
 }
+
+/// Settings of a group's channels: 8 bytes each, level first, then volume and pan.
+fn channel(group: u32, k: u32) -> u32 { 0x8009_06e1u32.wrapping_add(k.wrapping_mul(8)).wrapping_add(group.wrapping_mul(0x84)) }
+/// (0x8004dbe4)
+pub fn level(w: &mut impl Host, group: u32, k: u32) -> u32 { w.u8(channel(group, k)) }
+/// (0x8004dc0c)
+pub fn set_level(w: &mut impl Host, group: u32, k: u32, v: u32) { w.w8(channel(group, k), v as u8); }
+/// (0x8004dc34)
+pub fn fixed(_: &mut impl Host, _: u32, _: u32, v: u32) -> u32 { v << 8 }
+/// (0x8004dc3c)
+pub fn channel_volumes(w: &mut impl Host, group: u32, k: u32, v: u32) -> u32 {
+    let p = channel(group, k);
+    let (volume, pan) = (w.u8(p + 1), w.u8(p + 2));
+    let v = scaled(w, v, volume);
+    volumes(w, group, v as i32, pan as i32)
+}
+/// One volume scaled by another, 127 being full. (0x8004dca8)
+pub fn scaled(_: &mut impl Host, a: u32, b: u32) -> u32 {
+    let (a, b) = (a & 0xff, b & 0xff);
+    if a == 0x7f { b } else if b == 0x7f { a } else { (a * b >> 7) + (a * b & 0x7f > 0x3f) as u32 & 0xff }
+}

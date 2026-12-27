@@ -202,7 +202,7 @@ pub fn light_ground(w: &mut impl Host, x: i32, z: i32, reach: i32) {
 /// The description passed on is: look, attachment, attachment group, delay; flags, life; position;
 /// velocity; acceleration; scale; what it is attached to; sound and its number.
 #[allow(clippy::too_many_arguments)]
-pub fn start(w: &mut impl Host, at: u32, speed: u32, scale: i32, look: u32, life: u32, flags: u32, sound: u32, number: u32, host: u32, group: u32, point: u32) {
+pub fn start(w: &mut impl Host, at: u32, speed: u32, scale: i32, look: u32, life: u32, flags: u32, sound: u32, number: u32, host: u32, group: u32, point: u32) -> u32 {
     let f = w.push(0x98);
     let d = f + 0x18;
     let get = |w: &mut _, p: u32| if p == 0 { [0; 3] } else { Host::vec(w, p) };
@@ -214,8 +214,27 @@ pub fn start(w: &mut impl Host, at: u32, speed: u32, scale: i32, look: u32, life
     w.set_vec(d + 0x14, v);
     w.set_vec(d + 0x20, [0; 3]);
     for (k, v) in [scale as u32, host, sound, number].into_iter().enumerate() { w.w32(d + 0x2c + k as u32 * 4, v); }
-    create(w, d);
+    let id = create(w, d);
     w.pop(0x98);
+    id
+}
+/// Set up a new effect from its description. (0x800400fc)
+pub fn set_up(w: &mut impl Host, o: u32, _: u32, new: u32) -> u32 {
+    let d = w.r32(new + 0x2c);
+    let look = w.r32(0x8007_e3b0) + w.u8(d) * 12;
+    w.w8(o + 0x5b, 0);
+    w.w8(o + 0x5a, 0);
+    w.w32(o + 0x5c, look);
+    list::copy(w, d, o + 0x6c, 15);
+    let flags = w.r16(o + 0x70);
+    w.w16(o + 0x70, flags | 0x1000);
+    if flags & 2 != 0 { list::copy(w, d + 0x3c, o + 0xa8, 15); }
+    let size = w.r32(o + 0x98);
+    for k in 0..3 { w.w32(o + object::SIZE + k * 4, size); }
+    let t = w.r32(CLOCK).wrapping_sub(1);
+    w.w32(o + object::TIME, t);
+    w.bits(o + object::FLAGS, 0, 0x40_0000);
+    0
 }
 /// Create an effect from a description. (0x80040540, 0x80040838)
 pub fn create(w: &mut impl Host, d: u32) -> u32 {

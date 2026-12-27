@@ -510,3 +510,48 @@ pub fn draw_with_parts(w: &mut impl Host, o: u32) -> u32 {
 }
 /// The placed copy of an object's model, or 0.
 pub fn placed_model(w: &mut impl Host, o: u32) -> u32 { if kind_flags(w, o) & NO_MODEL == 0 && w.r32(o + FLAGS) & PLACED != 0 { w.r32(o + MODEL) } else { 0 } }
+
+/// Call an object's method by its id. (0x80048294)
+pub fn tell(w: &mut impl Host, id: u32, at: u32, a: u32, b: u32) -> u32 {
+    if id == 0 { return -999i32 as u32; }
+    let o = crate::list::by_id(w, id);
+    if o == 0 { -1000i32 as u32 } else { method(w, o, at.wrapping_add(0x2c), a, b) }
+}
+/// Tell an object it has come to rest. (0x8003aa20)
+pub fn landed(w: &mut impl Host, o: u32, by: u32, how: u32) {
+    let r = w.push(0x20);
+    w.w8(r + 0x10, 10);
+    w.w8(r + 0x11, 0);
+    w.w16(r + 0x12, how as u16);
+    method(w, o, 0x40, r + 0x10, by);
+    w.pop(0x20);
+}
+/// Things dropped from the air, which hurt what they land on. (0x800369d8)
+pub fn drop(w: &mut impl Host, o: u32) -> u32 {
+    if w.r32(o + FLAGS) & 0x800 == 0 { return 0; }
+    let v = w.i32(o + 0x64);
+    w.set(o + 0x64, if v == 0 { -0x800 } else { v.wrapping_add(v >> 1) });
+    for k in 0..3 { let v = w.i32(o + 0x60 + k * 4); w.add(o + POS + k * 4, v); }
+    let p = w.vec(o + POS);
+    let ground = crate::land::height(w, p[0], p[2]);
+    if p[1] >= ground { return 0; }
+    w.set(o + POS + 4, ground);
+    let wide = size(w, o, 1);
+    let (power, id) = (w.r32(o + 0x6c), w.r32(o + ID));
+    w.call(0x8003_f438, &[p[0] as u32, p[2] as u32, wide.wrapping_mul(-6) as u32, power, id]);
+    let wet = ground == w.i32(0x8009_c394) && w.r32(o + FLAGS) & 0x400 != 0;
+    w.call(0x8003_aa20, &[o, 0, wet as u32]);
+    0
+}
+/// Swing to and fro, like a radar dish. (0x8003689c)
+pub fn swing(w: &mut impl Host, o: u32) -> u32 {
+    const TURN: i32 = 0xfff_ffff;
+    let step = w.i32(0x8007_e694).wrapping_sub(w.i32(o + TIME)).wrapping_mul(0xf_0000);
+    let step = if w.r32(o + FLAGS) & 0x800 != 0 { step.wrapping_neg() } else { step };
+    let v = w.i32(o + ANGLE).wrapping_add(step) & TURN;
+    let range = w.i32(o + 0x60);
+    let past = range <= v.wrapping_add(range / 2) & TURN;
+    w.set(o + ANGLE, if past { v.wrapping_sub(step) & TURN } else { v });
+    if past { let f = w.r32(o + FLAGS); w.w32(o + FLAGS, f ^ 0x800); }
+    0
+}

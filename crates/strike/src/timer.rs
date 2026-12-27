@@ -160,3 +160,51 @@ pub fn visit_all(w: &mut impl Host, f: u32) {
         }
     }
 }
+
+/// Warn the player on entering an alert zone, and rouse everything in it. A zone is laid out
+/// like an area, with its count of roused objects at +13 and flags at +12. (0x8004d520)
+pub fn check_zone(w: &mut impl Host, p: u32) {
+    use crate::{player::SAY, sweep};
+    let id = w.r32(p);
+    let reach = w.i16(p + 8);
+    let (x, z) = (w.i16(p + 4), w.i16(p + 6));
+    let flip = |v: i32| 0x1ff_ffffi32.wrapping_sub(v) >> 12;
+    let (mut cx, mut cz, mut at) = (x, z, [0, 0, 0x1ff_ffff]);
+    if id != 0 {
+        let o = list::by_id(w, id);
+        if o == 0 || w.r32(o + FLAGS) & 0x20_0000 == 0 { return; }
+        at = w.vec(o + POS);
+        cx = (at[0] >> 12).wrapping_add(x);
+        cz = flip(at[2]).wrapping_add(z);
+    }
+    let me = { let o = w.r32(PLAYER); w.vec(o + POS) };
+    let (dx, dz) = (cx.wrapping_sub(me[0] >> 12), cz.wrapping_sub(flip(me[2])));
+    let out = (reach.wrapping_mul(reach) as u32) < dx.wrapping_mul(dx).wrapping_add(dz.wrapping_mul(dz)) as u32;
+    let f = w.r8(p + 12);
+    if out { if f & 0x80 != 0 { w.w8(p + 12, f & 0x7f); } } else if f & 0x80 == 0 {
+        w.call(SAY, &[5, 0xd3]);
+        let f = w.r8(p + 12);
+        w.w8(p + 12, f | 0x80);
+    }
+    if w.r8(p + 12) & 0x20 == 0 && out { return; }
+    let (n, first) = (w.u8(p + 13), w.u16(p + 10));
+    if n != 0 {
+        if w.r32(0x8008_8840) < first + n { return; }
+        let list = w.r32(0x8008_8844);
+        if list != 0 {
+            for k in 0..n {
+                let id = w.u16(list + (first + k) * 2) << 13 | 0xc00;
+                let o = list::by_id(w, id);
+                if o != 0 && w.r32(o + FLAGS) & 0x20_0000 != 0 { rouse(w, o); }
+            }
+        }
+    }
+    sweep::visit_near(w, at[0].wrapping_add(x << 12), at[2].wrapping_sub(z << 12), reach << 12, 0, 0, 0x8004_d4dc, 0, 0);
+}
+/// (0x8004d4dc)
+pub fn rouse(w: &mut impl Host, o: u32) -> u32 {
+    w.bits(o + FLAGS, 0, 0x8_0000);
+    let k = w.r32(o + object::KIND);
+    if w.r32(k) == u32::from_be_bytes(*b"VEHI") { let v = w.r16(o + 0xd0); w.w16(o + 0xd0, v | 1); }
+    0
+}

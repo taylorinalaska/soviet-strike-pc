@@ -71,3 +71,31 @@ pub fn land_hit(w: &mut impl Host, o: u32) {
         w.call(0x8003_f438, &[x, z, d, side as u32, owner]);
     }
 }
+/// Set up a new shot. (0x8003ecf8)
+pub fn set_up(w: &mut impl Host, o: u32, _: u32, new: u32) -> u32 {
+    use crate::model;
+    let own = w.r32(new + 0x2c);
+    let kind = w.i8(own);
+    let v = w.vec(new + 0x18);
+    w.set_vec(o + 0x68, v);
+    let n = w.r16(new + 0x34);
+    w.w16(o + 0x5c, n);
+    let (m, shape) = (o + 0x8c, w.r32(own + 0x14));
+    model::set_up(w, m, shape);
+    model::set_angles(w, m, o + object::ANGLE);
+    model::set_position(w, m, o + POS);
+    model::update_centre(w, m, shape);
+    for (k, v) in [(0x78, 0x100), (0x74, 0), (0x76, 0), (0x7a, 0)] { w.w16(o + k, v); }
+    let p = w.vec(o + POS);
+    w.set_vec(o + 0x80, p);
+    w.w32(o + MODEL, m);
+    w.bits(o + FLAGS, 0, PLACED);
+    let axes = w.r32(0x8007_6274u32.wrapping_add((kind * 4) as u32));
+    w.w32(o + 0x7c, axes);
+    for (to, from) in [(0xd0, 8), (0xd4, 12), (0x60, 4), (0x64, 16)] { let v = w.r32(own + from); w.w32(o + to, v); }
+    let v = w.r16(own + 2);
+    w.w16(o + 0x5e, v);
+    let t = w.r32(CLOCK).wrapping_add(0x78);
+    w.w32(o + 0xd8, t);
+    0
+}

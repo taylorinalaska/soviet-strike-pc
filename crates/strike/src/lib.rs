@@ -22,6 +22,7 @@ pub mod combat;
 pub mod junction;
 pub mod weapon;
 pub mod panel;
+pub mod person;
 pub mod sequence;
 pub mod sound;
 pub mod tension;

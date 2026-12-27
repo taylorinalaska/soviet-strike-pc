@@ -182,3 +182,6 @@ pub fn free_waiting(w: &mut impl Host) {
         o = next;
     }
 }
+
+/// Take a block for a model. (0x80023ec4)
+pub fn take_model(w: &mut impl Host, out: u32) -> bool { let pool = w.r32(0x8007_e294); let b = take(w, pool); w.w32(out, b); b != 0 }

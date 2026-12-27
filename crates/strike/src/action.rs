@@ -18,7 +18,7 @@ fn code(w: &mut impl Host, e: u32) -> u32 { w.u8(e) & 0x7f }
 fn sort_of(id: u32) -> u32 { id >> 9 & 15 }
 
 /// (0x8002af3c)
-pub fn act(w: &mut impl Host, by: u32, owner: u32, e: u32) { let r = w.call(0x8002_ae98, &[by, owner, e]); w.w32(0x8007_e2c4, r); }
+pub fn act(w: &mut impl Host, by: u32, owner: u32, e: u32) -> u32 { let r = w.call(0x8002_ae98, &[by, owner, e]); w.w32(0x8007_e2c4, r); r }
 /// Find the target and act on it. (0x8002ae98)
 pub fn aim(w: &mut impl Host, by: u32, owner: u32, e: u32) -> u32 {
     w.add(DEPTH, 1);
