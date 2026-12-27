@@ -6,6 +6,8 @@ use strike::{clip, host::{Arg, Host, Ret}, math::{self, Tables}};
 /// The machine seen as the surroundings of ported code.
 struct World<'a>(&'a mut Machine);
 thread_local! { static TABLES: OnceCell<Rc<Tables>> = const { OnceCell::new() }; }
+/// Places on the disc are counted with the two seconds before its first sector, as the film code expects.
+const LEAD_IN: u32 = 150 * 2048;
 impl Host for World<'_> {
     fn r8(&mut self, a: u32) -> u8 { self.0.read8(a) }
     fn r16(&mut self, a: u32) -> u16 { self.0.read16(a) }
@@ -28,6 +30,18 @@ impl Host for World<'_> {
     fn gte_put(&mut self, i: usize, v: u32) { self.0.gte.write_data(i, v) }
     fn gte_get(&mut self, i: usize) -> u32 { self.0.gte.read_data(i) }
     fn gte_run(&mut self, op: u32) { self.0.gte.command(op); }
+    fn find_file(&mut self, path: &str) -> Option<(u32, u32)> { files::find_on_disc(&mut |s| self.0.cd.disc.sector(s)[24..24 + 2048].try_into().unwrap(), path).map(|(at, n)| (at + LEAD_IN, n)) }
+    fn read_file(&mut self, at: u32, to: u32, bytes: u32) {
+        let at = at - LEAD_IN;
+        let mut done = 0;
+        while done < bytes {
+            let (s, from) = ((at + done) / 2048, (at + done) % 2048);
+            let b = self.0.cd.disc.sector(s);
+            let n = (2048 - from).min(bytes - done);
+            for k in 0..n { self.0.write8(to + done + k, b[(24 + from + k) as usize]); }
+            done += n;
+        }
+    }
     /// The tables never change after loading, so read them once.
     fn tables(&mut self) -> Rc<Tables> {
         TABLES.with(|t| t.get_or_init(|| {
@@ -48,6 +62,17 @@ mod pure {
         for (k, v) in [a, b, c].into_iter().enumerate() { w.w32(sp + 4 + k as u32 * 4, v); }
         sound::command(w, what, sp + 4)
     }
+    pub fn new_engine(w: &mut impl Host, a: u32, b: u32, c: u32, d: u32) -> u32 {
+        let sp = w.push(0);
+        for (k, v) in [a, b, c, d].into_iter().enumerate() { w.w32(sp + k as u32 * 4, v); }
+        music::new_engine(w, sp)
+    }
+    /// The values follow as further arguments.
+    pub fn format(w: &mut impl Host, to: u32, pattern: u32, a: u32, b: u32) -> i32 {
+        let sp = w.push(0);
+        w.w32(sp + 8, a); w.w32(sp + 12, b);
+        strings::format(w, to, pattern, sp + 8)
+    }
     pub fn sin_cos(w: &mut impl Host, v: u32, s: u32, c: u32) { let r = w.tables().sin_cos(v); w.set(s, r.0); w.set(c, r.1); }
     pub fn rotate(w: &mut impl Host, v: u32, x: u32, y: u32) { let p = (w.i32(x), w.i32(y)); let r = w.tables().rotate(v, p.0, p.1); w.set(x, r.0); w.set(y, r.1); }
     pub fn line_side(w: &mut impl Host, x: i32, y: i32, ox: i32, oy: i32, a: u32) -> i32 { w.tables().line_side(x, y, ox, oy, a) }
@@ -62,6 +87,18 @@ macro_rules! natives { ($($addr:literal $m:ident::$f:ident($($k:literal)*) $ret:
     addr: $addr, name: stringify!($f), returns: $ret,
     f: { fn h(m: &mut Machine) { let _v = args(m); let r = Ret::ret($m::$f(&mut World(m) $(, Arg::arg(_v[$k]))*)); if $ret { m.r[2] = r; } } h },
 }),*] } }
+/// Disc access, which works in another way than the original's. In both programs.
+pub const REPLACED: &[Native] = natives! {
+    0x8001d964 files::open_in(0 1 2) true;
+    0x8001db4c files::open(0 1) true;
+    0x8001dd78 files::seek(0 1 2) true;
+    0x8001e070 files::read(0 1 2 3) true;
+    0x8001e404 files::read_now(0 1 2) true;
+    0x8001d828 files::close(0) true;
+    0x8001eb18 files::read_all(0 1 2) true;
+    0x8001ec00 files::load(0 1 2 3) true;
+    0x8001ece0 files::load_new(0 1 2 3 4) true;
+};
 /// In both programs.
 pub const COMMON: &[Native] = natives! {
     0x80017fd4 pure::sin_cos(0 1 2) false;
@@ -352,6 +389,7 @@ pub const COMMON: &[Native] = natives! {
     0x800376b0 panel::draw() false;
     0x80038170 panel::next_caller() false;
     0x80038284 panel::sprite(0 1 2) false;
+    0x8001fea4 pure::format(0 1 2 3) true;
     0x80024dcc pure::command(0 1 2 3) true;
     0x800266a0 sound::playing(0) true;
     0x80026658 sound::new_playing() true;
@@ -1013,6 +1051,87 @@ pub const COMMON: &[Native] = natives! {
     0x80030b64 player::show_parts() false;
     0x80030ba4 player::hide_parts() false;
     0x8002d89c player::step_aside() false;
+    0x8002483c driver::reset() false;
+    0x800249b0 driver::open() false;
+    0x80024b54 driver::close() false;
+    0x800265bc driver::step() true;
+    0x8004dac0 driver::clear_state() false;
+    0x8004db58 driver::reset_channels() false;
+    0x8004dce8 driver::sent() false;
+    0x8004dcf8 driver::read_back(0 1 2) false;
+    0x8004dd88 driver::arrived(0 1 2) true;
+    0x8004dedc driver::load_bank(0 1 2 3 4 5) true;
+    0x8004e194 driver::reset_voices() false;
+    0x8004e20c driver::start() true;
+    0x8004e268 driver::stop() true;
+    0x8004e2dc driver::set_volume(0) false;
+    0x8004e344 driver::open_banks(0 1 2) true;
+    0x8004e4bc driver::close_banks() true;
+    0x8004e704 driver::name_sound(0 1) false;
+    0x8004e77c driver::name_sounds() false;
+    0x8004eca0 driver::open_slots(0) false;
+    0x8004ed18 driver::close_slots() false;
+    0x8004ed6c driver::silence_speech() false;
+    0x8004edac driver::add_slot(0 1 2) false;
+    0x8004ee7c driver::load_speech(0 1 2) true;
+    0x8004ef8c driver::forget_speech(0 1) false;
+    0x8004efc4 driver::empty_slots() false;
+    0x8004effc driver::has_speech(0 1) true;
+    0x8004f03c driver::play_speech(0 1 2 3) true;
+    0x8004f0dc driver::set_up_voice() false;
+    0x8004f170 driver::speak(0 1 2) false;
+    0x8004f268 driver::take_slot(0) true;
+    0x8004f448 driver::find_slot(0 1) true;
+    0x8004f630 driver::set_notes(0) false;
+    0x8004ff34 driver::set_note(0 1 2 3 4 5) false;
+    0x80050040 driver::silence() false;
+    0x80058570 music::option(0 1 2 3) true;
+    0x800569d4 pure::new_engine(0 1 2 3) true;
+    0x80056b70 music::end_engine(0) false;
+    0x80056c10 music::add_song(0 1 2) true;
+    0x80056fc0 music::remove_song(0 1) false;
+    0x800580d0 music::make_players(0 1 2 3) false;
+    0x80058254 music::from_pool(0) true;
+    0x80058290 music::end_players(0) false;
+    0x80058488 music::new_number() true;
+    0x80058760 music::form(0 1 2 3) true;
+    0x8005890c music::forms(0 1) true;
+    0x80058b28 music::times(0 1) true;
+    0x80058b80 music::scaled(0 1) true;
+    0x80058c08 music::ratio(0 1) true;
+    0x80058c60 music::new_queue(0) false;
+    0x80058d70 music::empty_queue(0) false;
+    0x80056938 music::end_plain(0 1) false;
+    0x80058d7c music::end_kind_1(0 1) false;
+    0x800599a8 music::end_track(0 1) false;
+    0x80059a00 music::end_kind_2(0 1) false;
+    0x8005a60c music::end_kind_3(0 1) false;
+    0x8005a664 music::end_step_player(0 1) false;
+    0x8005a6bc music::end_kind_4(0 1) false;
+    0x80058dd4 music::new_track(0) false;
+    0x80059a58 music::set_output(0 1) false;
+    0x80059e6c music::next_due(0) true;
+    0x80059ea4 music::new_step_player(0 1) false;
+    0x80059084 music::new_track_player(0 1 2) false;
+    0x8005914c music::end_track_player(0 1) false;
+    0x80030a24 film::after_crash() false;
+    0x8001b584 startup::open_screens(0 1) false;
+    0x8001b908 startup::fade_out() false;
+    0x800200bc startup::next_frame() false;
+    0x8001f3f4 startup::open_pads(0) false;
+    0x8001f448 startup::close_pads() false;
+    0x8001f530 startup::open_recorded(0) false;
+    0x8001f5f0 startup::end_recorded() false;
+    0x8001f610 startup::recorded(0 1) true;
+    0x8001fed4 startup::open_sound_memory() true;
+    0x8001fefc startup::open(0) true;
+    0x8001ffa0 startup::close(0) true;
+    0x80011e1c startup::open_program() false;
+    0x80011e60 startup::close_program() false;
+    0x800442a8 startup::open_disc() false;
+    0x80044444 startup::before_reads() false;
+    0x80040018 startup::nothing() false;
+    0x8001f79c strings::format(0 1 2) true;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {
@@ -1192,6 +1311,11 @@ pub const LIBRARY: &[u32] = &[0x8005c430, 0x8005d5ec, 0x8005d780, 0x8005d814, 0x
     0x8003977c, 0x800396c0, 0x80039a5c, 0x800397fc, 0x80039740, 0x8003979c,
     // Sound memory: write, read, wait.
     0x8006e050, 0x8006dff0, 0x8006e17c,
+    // Sound: table, start, end, speech voice, volume, no echo, banks (close, header, samples, wait), room, key, voice, callback.
+    0x80064158, 0x80064748, 0x80064788, 0x80064c68, 0x80061218, 0x800657d0, 0x80064ca0, 0x80064d8c, 0x80065270, 0x80065340, 0x8006c1f4, 0x8006d854, 0x8006d8cc,
+    // Files: open, close. Start and stop of graphics, a single shape, pads, interrupts, cards, echo, sound memory, transforms.
+    0x8001db4c, 0x8001d828, 0x8005d14c, 0x8005daf0, 0x8005c210, 0x8005c220, 0x8005c230, 0x8005c624, 0x8005c260, 0x8005c120, 0x8005c110, 0x8005c130,
+    0x8005c0e0, 0x8005c280, 0x8005c2a0, 0x80064118, 0x8006c1a0, 0x80060870, 0x8005c140, 0x8005c6b4,
     // Counter; in the menus: stop and start the credits' music.
     0x8005c350, 0x0009e76c, 0x0009e800];
 /// Stand in for a library call: do what the game waits for, and hash what it would send.
@@ -1208,10 +1332,21 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
         0x8003_96c0 => (a, b).hash(&mut h),
         0x8003_9a5c => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..3 { m.ram_r32(m.r[29] + 16 + k * 4).hash(&mut h); } }
         0x8005_68c0 | 0x8005_660c | 0x8003_977c | 0x8003_979c | 0x8003_97fc | 0x0009_e76c | 0x0009_e800 => {}
-        0x8001_dd78 | 0x8001_e070 => (a, b, c).hash(&mut h),
+        0x8001_dd78 => (a, b, c).hash(&mut h),
+        // A buffer on the stack may be anywhere.
+        0x8001_e070 => (a, if b & 0x1f_f000 >= 0x1f_e000 { 0 } else { b }, c).hash(&mut h),
         0x8006_e050 | 0x8006_dff0 | 0x8003_9740 | 0x8007_27ac | 0x8007_2828 | 0x8006_145c => (a, b).hash(&mut h),
         0x8006_1498 => (a, b, c, m.r[7]).hash(&mut h),
-        0x8006_aa68 => (a, b, c).hash(&mut h),
+        0x8005_c220 | 0x8005_c230 | 0x8005_c624 | 0x8005_c260 | 0x8005_c130 | 0x8005_c0e0 | 0x8005_c280 | 0x8006_4118 | 0x8006_0870 | 0x8005_c140 => {}
+        0x8001_db4c => { let mut p = a; loop { let c = m.read8(p); c.hash(&mut h); p += 1; if c == 0 { break; } } b.hash(&mut h); }
+        0x8005_c210 => (a, b, c, m.r[7]).hash(&mut h),
+        0x8006_c1a0 => (a, b).hash(&mut h),
+        0x8005_daf0 => for k in 1..10 { let v = m.ram_r32(a + k * 4); (if matches!(k, 3 | 7 | 9) { v & 0xffff } else { v }).hash(&mut h); },
+        0x8006_4748 | 0x8006_4788 | 0x8006_57d0 => {}
+        0x8006_1218 | 0x8006_4d8c | 0x8006_5270 | 0x8006_d854 => (a, b).hash(&mut h),
+        // The fields that the game sets; the others are left over from other code.
+        0x8006_d8cc => for k in [0, 4, 8, 0x14, 0x1c, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38] { let v = m.ram_r32(a + k); (if matches!(k, 0x14 | 0x38) { v & 0xffff } else { v }).hash(&mut h); },
+        0x8006_4158 | 0x8006_aa68 => (a, b, c).hash(&mut h),
         0x8006_9b00 | 0x8006_a6b4 | 0x8006_9ef0 => { (a, b, c, m.r[7]).hash(&mut h); for k in 0..if f == 0x8006_9ef0 { 1 } else { 3 } { m.ram_r32(m.r[29] + 16 + k * 4).hash(&mut h); } }
         0x8006_14e4 | 0x8007_1758 | 0x8003_9c58 | 0x8003_9cb4 => {}
         _ => a.hash(&mut h),
@@ -1222,7 +1357,12 @@ pub fn imitate(m: &mut Machine, f: u32) -> u64 {
         0x8007_1758 => m.r[2] = (m.recorded.as_ref().map_or(0, |r| r.len()) as u32 * 7919 + 12345) & 0x7fff,
         0x8003_9c58 | 0x8003_9cb4 => m.r[2] = 1,
         0x8006_e050 | 0x8006_dff0 => m.r[2] = b.min(0x7f000),
-        0x8006_e17c => m.r[2] = 1,
+        0x8006_e17c | 0x8006_5340 => m.r[2] = 1,
+        0x8001_db4c => m.r[2] = 5,
+        // Headers are used at once: make every size in them 8.
+        0x8001_e070 if c <= 16 => { for k in 0..c / 4 { m.write32(b + k * 4, 0x8_0008); } m.r[2] = 0; }
+        0x8001_d828 => m.r[2] = 1,
+        0x8006_c1f4 => m.r[2] = 0x2000,
         0x8007_2848 | 0x8006_df5c | 0x8006_9b00 => m.r[2] = 0,
         // The screen switch that the vertical blank interrupt would do.
         0x8005_c430 if a == !0 => m.r[2] = m.recorded.as_ref().map_or(0, |r| r.len()) as u32,

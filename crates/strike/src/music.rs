@@ -7,7 +7,7 @@
 //! Song: id, data (+4), state (+0xc), sections (count +0x10, records +0x14), note output
 //! (+0x18, argument +0x1c), volume (+0x20), pan (+0x21).
 //! Player: see the constants below; its functions come from a table of (adjustment, address) pairs.
-use crate::{host::Host, song};
+use crate::{game, host::Host, song};
 
 /// So far ahead that it never comes.
 const NEVER: u32 = 0x8a6_d800;
@@ -665,4 +665,262 @@ pub fn tracks_play(w: &mut impl Host, p: u32, now: u32) -> u32 {
     }
     w.pop(0x40);
     w.r32(p + 0x20)
+}
+
+// Opening and closing. The engine and its songs live in memory from the functions given to it.
+const POOL: u32 = 0x8007_e1d4;
+const POOL_USED: u32 = 0x8007_e1d8;
+const POOL_END: u32 = 0x8007_e1dc;
+/// All note tracks, their number, and how many players share them.
+const TRACK_LIST: u32 = 0x8007_e1e4;
+const TRACK_COUNT: u32 = 0x8007_e1e8;
+const TRACK_USERS: u32 = 0x8007_e1ec;
+/// Functions of an object that has none, of a step player, a track player and a track.
+const NONE: u32 = 0x8001_0d60;
+const STEP_PLAYER: u32 = 0x8001_0e14;
+const TRACK_PLAYER: u32 = 0x8001_0d90;
+const TRACK: u32 = 0x8001_0dc8;
+
+/// Value of a key in a list of (key, value) ended by zero. (0x80058570)
+pub fn option(w: &mut impl Host, list: u32, key: u32, value: u32, which: u32) -> bool {
+    if list == 0 { return false; }
+    let mut k = 0;
+    loop {
+        let now = w.r32(list + k * 8);
+        if now == 0 { return false; }
+        if now == key {
+            if value != 0 { let v = w.r32(list + k * 8 + 4); w.w32(value, v); }
+            if which != 0 { w.w32(which, k); }
+            return true;
+        }
+        k += 1;
+    }
+}
+/// A new engine. Options: 1 and 2 get and free memory, 4 rate, 6 note output, 7 step players, 8 track players, 9 tracks. (0x800569d4)
+pub fn new_engine(w: &mut impl Host, options: u32) -> u32 {
+    fn get(w: &mut impl Host, options: u32, key: u32) -> Option<u32> {
+        let t = w.push(8);
+        let found = option(w, options, key, t, 0);
+        let v = w.r32(t);
+        w.pop(8);
+        found.then_some(v)
+    }
+    let (take, give) = (get(w, options, 1).unwrap_or(0), get(w, options, 2).unwrap_or(0));
+    game::set_memory(w, take, give);
+    let e = game::get_cleared(w, 0x1a8);
+    for a in [8, 0x8c, 0x120] { w.w32(e + a, 0); }
+    new_queue(w, e + QUEUE);
+    let rate = get(w, options, 4).unwrap_or(0xf0);
+    w.w32(e + 4, rate);
+    let [steps, players, tracks] = [7, 8, 9].map(|k| get(w, options, k).unwrap_or(0));
+    make_players(w, e, steps, players, tracks);
+    if let Some(v) = get(w, options, 6) { w.w32(e, v); }
+    e
+}
+/// The original goes through the list while songs are taken out of it, so with several songs it misses some. (0x80056b70)
+pub fn end_engine(w: &mut impl Host, e: u32) {
+    leave_all(w, e);
+    for k in 0..w.r32(e + 8) { let s = w.r32(e + 12 + k * 4); let id = w.r32(s); w.call(0x8005_6fc0, &[e, id]); }
+    end_players(w, e);
+    game::free_cleared(w, e);
+    game::set_memory(w, 0, 0);
+}
+/// Add a song; its number, or 0 if the data is of another version. (0x80056c10)
+pub fn add_song(w: &mut impl Host, e: u32, data: u32, argument: u32) -> i32 {
+    const SECT: u32 = u32::from_be_bytes(*b"Sect");
+    const CHRT: u32 = u32::from_be_bytes(*b"Chrt");
+    let s = game::get_cleared(w, 0x24);
+    let id = new_number(w);
+    w.w32(s, id); w.w32(s + 0x1c, argument); w.w32(s + 4, data);
+    let h = chunk(w, data, u32::from_be_bytes(*b"Hedr"), 0, 0);
+    if be32(w, h + 8) != 0x100_2002 { return 0; }
+    let (ticks, rate) = (be16(w, h + 0x12), w.r32(e + 4));
+    let tempo = ratio(w, ticks << 16, rate << 16);
+    let n = be32(w, h + 12);
+    let output = w.r32(e);
+    for (a, v) in [(8, tempo), (12, 3), (0x10, n), (0x18, output)] { w.w32(s + a, v); }
+    let mut parts = 0;
+    for k in 0..n { let f = form(w, data, SECT, k, 0); parts += forms(w, f, CHRT); }
+    let sections = game::get_cleared(w, n * SECTION + parts * 8);
+    w.w32(s + 0x14, sections);
+    let mut data_list = sections + n * SECTION;
+    let mut player_list = data_list + parts * 4;
+    for k in 0..n {
+        let t = sections + k * SECTION;
+        w.w32(t, s); w.w32(t + 4, k);
+        let f = form(w, data, SECT, k, 0);
+        w.w32(t + 8, f); w.w32(t + STATE, OVER); w.w32(t + DUE, NEVER);
+        let h = chunk(w, f, u32::from_be_bytes(*b"SctH"), 0, 0);
+        let (long, beats) = (be32(w, h + 8), be32(w, h + 12));
+        w.w32(t + 0x20, beats);
+        let beat = ratio(w, beats, 0x78_0000);
+        w.w32(t + 0x24, beat);
+        let v = times(w, beat, tempo);
+        w.w32(t + TEMPO, v);
+        let v = scaled(w, long, beat);
+        w.w32(t + LENGTH, v);
+        for a in [FOLLOWER, HOW, NOTES] { w.w32(t + a, 0); }
+        let m = forms(w, f, CHRT);
+        w.w32(t + PARTS, m); w.w32(t + 0x1c8, data_list); w.w32(t + PLAYERS, player_list); w.w32(t + 0x1d0, 0);
+        for i in 0..m { let v = form(w, f, 0, i, 0); w.w32(data_list + i * 4, v); }
+        data_list += m * 4; player_list += m * 4;
+        w.w32(t + AT_END, 0); w.w32(t + 0x1d8, 0);
+    }
+    if id as i32 > 0 { let k = w.r32(e + 8); w.w32(e + 8, k + 1); w.w32(e + 12 + k * 4, s); }
+    id as i32
+}
+/// (0x80056fc0)
+pub fn remove_song(w: &mut impl Host, e: u32, id: u32) {
+    let t = w.push(8);
+    let s = find(w, e, id, t);
+    let at = w.r32(t);
+    w.pop(8);
+    if s == 0 { return; }
+    for k in 0..w.r32(s + 0x10) {
+        follow_none(w, e, id, k);
+        leave(w, e, id, k);
+        let p = w.r32(s + 0x14) + k * SECTION;
+        w.w32(p + 0x1c8, 0);
+    }
+    let p = w.r32(s + 0x14);
+    game::free_cleared(w, p);
+    game::free_cleared(w, s);
+    let n = w.r32(e + 8).wrapping_sub(1);
+    w.w32(e + 8, n);
+    let last = w.r32(e + 12 + n * 4);
+    w.w32(e + 12 + at * 4, last);
+}
+/// (0x800580d0)
+pub fn make_players(w: &mut impl Host, e: u32, steps: u32, players: u32, tracks: u32) {
+    const PASS_ON: u32 = 0x8005_80a0;
+    let n = steps * 0x54 + players * 0x88 + tracks * 0x20;
+    let p = game::get_cleared(w, n);
+    w.w32(POOL, p); w.w32(POOL_USED, p); w.w32(POOL_END, p + n);
+    let list = game::get_cleared(w, (steps + players) * 4);
+    w.w32(e + 0x90, list);
+    for k in 0..steps + players {
+        let p = from_pool(w, if k < steps { 0x54 } else { 0x88 });
+        w.w32(p, if k < steps { STEP_PLAYER } else { TRACK_PLAYER });
+        if k < steps { new_step_player(w, p, PASS_ON); } else { new_track_player(w, p, PASS_ON, tracks as i32); }
+        w.w32(list + k * 4, p);
+    }
+    w.w32(e + 0x8c, steps + players);
+}
+/// (0x80058254)
+pub fn from_pool(w: &mut impl Host, n: u32) -> u32 {
+    let p = w.r32(POOL_USED);
+    let next = p.wrapping_add(n.wrapping_sub(1) & !3).wrapping_add(4);
+    if w.r32(POOL_END) < next { return 0; }
+    w.w32(POOL_USED, next);
+    p
+}
+/// (0x80058290)
+pub fn end_players(w: &mut impl Host, e: u32) {
+    let n = w.r32(e + 0x8c);
+    w.w32(e + 0x8c, 0);
+    for k in 0..n {
+        let list = w.r32(e + 0x90);
+        let p = w.r32(list + k * 4);
+        if p != 0 { function(w, p, 0x14, &[3]); }
+        w.w32(list + k * 4, 0);
+    }
+    let list = w.r32(e + 0x90);
+    game::free_cleared(w, list);
+    let p = w.r32(POOL);
+    w.w32(e + 0x90, 0);
+    game::free_cleared(w, p);
+    for a in [POOL, POOL_USED, POOL_END] { w.w32(a, 0); }
+}
+/// (0x80058488)
+pub fn new_number(w: &mut impl Host) -> u32 { let v = w.r32(0x8007_e1e0); w.w32(0x8007_e1e0, v + 1); v }
+
+/// The nth group ("FORM") of a type (any, if 0) inside a group; its size goes to `size`. (0x80058760)
+pub fn form(w: &mut impl Host, p: u32, kind: u32, nth: u32, size: u32) -> u32 {
+    if size != 0 { w.w32(size, 0); }
+    let end = be32(w, p + 4).wrapping_add(p + 8);
+    let (mut q, mut n) = (p + 12, 0);
+    while q < end {
+        let long = be32(w, q + 4);
+        if be32(w, q) == u32::from_be_bytes(*b"FORM") && (kind == 0 || be32(w, q + 8) == kind) {
+            if n == nth { if size != 0 { w.w32(size, long + 8); } return q; }
+            n += 1;
+        }
+        q = q.wrapping_add(long + 8 + (long & 1));
+    }
+    0
+}
+/// How many groups of a type there are; for type 0, how many chunks. (0x8005890c)
+pub fn forms(w: &mut impl Host, p: u32, kind: u32) -> u32 {
+    let long = be32(w, p + 4);
+    let end = p.wrapping_add(long + 8 + (long & 1));
+    let (mut q, mut n) = (p + 12, 0);
+    while q < end {
+        if be32(w, q) == u32::from_be_bytes(*b"FORM") && be32(w, q + 8) == kind || kind == 0 { n += 1; }
+        let long = be32(w, q + 4);
+        q = q.wrapping_add(long + 8 + (long & 1));
+    }
+    n
+}
+/// a * b in 16.16, unsigned. (0x80058b28)
+pub fn times(_: &mut impl Host, a: u32, b: u32) -> u32 { (a as u64 * b as u64 >> 16) as u32 }
+/// A whole number times 16.16, rounded. (0x80058b80)
+pub fn scaled(_: &mut impl Host, a: u32, b: u32) -> u32 { (a.wrapping_mul(b & 0xffff).wrapping_add(0x8000) >> 16).wrapping_add(a.wrapping_mul(b >> 16)) }
+/// a / b in 16.16. An exact result comes out one too small, as in the original. (0x80058c08)
+pub fn ratio(_: &mut impl Host, a: u32, b: u32) -> u32 {
+    let (mut rest, mut low, mut r) = (a >> 15, a << 17, 0u32);
+    let mut over = false;
+    for _ in 0..32 {
+        r <<= 1;
+        if over || b < rest { rest = rest.wrapping_sub(b); r |= 1; }
+        over = rest & 0x8000_0000 != 0;
+        rest = rest << 1 | low >> 31;
+        low <<= 1;
+    }
+    r
+}
+/// A queue of 32 numbers. (0x80058c60)
+pub fn new_queue(w: &mut impl Host, q: u32) { w.w32(q + 0x80, 0x1f); empty_queue(w, q); }
+/// (0x80058d70)
+pub fn empty_queue(w: &mut impl Host, q: u32) { w.w32(q + 0x88, 0); w.w32(q + 0x84, 0); }
+
+/// (0x80056938)
+pub fn end_plain(w: &mut impl Host, p: u32, how: u32) { w.w32(p, NONE); if how & 1 != 0 { game::free_cleared(w, p); } }
+/// (0x80058d7c)
+pub fn end_kind_1(w: &mut impl Host, p: u32, _how: u32) { w.w32(p, NONE); }
+/// (0x800599a8)
+pub fn end_track(w: &mut impl Host, p: u32, _how: u32) { w.w32(p, NONE); }
+/// (0x80059a00)
+pub fn end_kind_2(w: &mut impl Host, p: u32, _how: u32) { w.w32(p, NONE); }
+/// (0x8005a60c)
+pub fn end_kind_3(w: &mut impl Host, p: u32, _how: u32) { w.w32(p, NONE); }
+/// (0x8005a664)
+pub fn end_step_player(w: &mut impl Host, p: u32, _how: u32) { w.w32(p, NONE); }
+/// (0x8005a6bc)
+pub fn end_kind_4(w: &mut impl Host, p: u32, _how: u32) { w.w32(p, NONE); }
+/// (0x80058dd4)
+pub fn new_track(w: &mut impl Host, t: u32) { w.w32(t + 4, 0); }
+/// (0x80059a58)
+pub fn set_output(w: &mut impl Host, p: u32, f: u32) { w.w32(p + 0x2c, f); }
+/// (0x80059e6c)
+pub fn next_due(w: &mut impl Host, p: u32) -> u32 { w.r32(p + 0x20) }
+/// (0x80059ea4)
+pub fn new_step_player(w: &mut impl Host, p: u32, f: u32) { set_output(w, p, f); w.w32(p + 4, u32::from_be_bytes(*b"Grvr")); }
+/// The first of them also makes the tracks. (0x80059084)
+pub fn new_track_player(w: &mut impl Host, p: u32, f: u32, tracks: i32) {
+    set_output(w, p, f);
+    w.w32(p + 4, u32::from_be_bytes(*b"MIDI"));
+    if w.r32(TRACK_LIST) != 0 { w.add(TRACK_USERS, 1); return; }
+    w.set(TRACK_COUNT, tracks);
+    let list = from_pool(w, (tracks << 2) as u32);
+    w.w32(TRACK_LIST, list);
+    for k in 0..tracks.max(0) as u32 { let t = from_pool(w, 0x1c); w.w32(t, TRACK); new_track(w, t); w.w32(list + k * 4, t); }
+    w.w32(TRACK_USERS, 1);
+}
+/// (0x8005914c)
+pub fn end_track_player(w: &mut impl Host, p: u32, _how: u32) {
+    if w.add(TRACK_USERS, -1) == 0 {
+        for k in 0..w.i32(TRACK_COUNT).max(0) as u32 { let list = w.r32(TRACK_LIST); let t = w.r32(list + k * 4); if t != 0 { function(w, t, 0x14, &[3]); } }
+        w.w32(TRACK_COUNT, 0); w.w32(TRACK_LIST, 0);
+    }
+    w.w32(p, NONE);
 }

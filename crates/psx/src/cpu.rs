@@ -87,6 +87,8 @@ impl Machine {
             if self.trial.is_some_and(|end| self.cyc > end) { self.give_up_if_trial(); }
         }
         self.nested -= 1;
+        // A trial with made-up answers from the library may go astray; that says nothing about the game.
+        if self.trial.is_some() && self.fault.is_some() { self.fault = None; self.give_up_if_trial(); }
         self.commit_load();
         (self.pc, self.npc, self.r[31]) = save;
         self.r[2]

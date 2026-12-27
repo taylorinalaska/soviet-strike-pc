@@ -78,10 +78,17 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- Still original in the mission game: disc and file reading (8001b584 to 8001ece0), pad and memory card start-up (8001f3f4 to 800200bc),
-  the video decoder and its film players (8003956c to 80039cb4, 80051d50 to 800569d4), setting up textures and light tables
-  (80014cb4, 80035418), and the sound driver (8002483c, 800249b0, 8004dac0 to 80050040, 80056b70 to 8005a71c).
-  Most are tied to the console and will be replaced, not translated.
+- Still original in the mission game: the video decoder and its film players (8003956c to 80039cb4, 80051d50 to 800569d4, 8005a71c),
+  starting and stopping the disc for them (8001cf88, 8001d674, 8001d7d4), textures and light tables (80014cb4, 80035418, 8004af14,
+  8004b46c), `main` (800201b8), and the console's own library (from 8005b5fc), which the native code calls for drawing, sound,
+  pads and interrupts. The library is the last thing that ties the game to the reference machine.
+- Files are read by crates/strike/src/files.rs straight from the disc image, at once, through `Host::find_file` and `read_file`.
+  A mod folder can be laid over the disc there. These functions work in another way than the original's, so `check_replaced`
+  (crates/psx/src/compare.rs) asks only that everything they write, and their result, is also there after the original has run.
+  Background reads of map blocks are not compared, as the original only starts them; they share the code of the compared reads.
+- Loading is instant when played natively, so scripted key presses for the original's loading times land elsewhere.
+- Sound driver native, compared from power-on. Loudness over 5-second stretches from a cold start is within about 4 % of the original until
+  the first flight, then differs with the course of play. Nobody has listened to it yet.
 - `python -I tools/unused.py` lists functions that nothing refers to (a profiler for the developers' PC and leftovers). They are
   left out of the count.
 - The pause screen is native. Real crew calls were not met in play; they were forced by setting the caller (8007e0c4).

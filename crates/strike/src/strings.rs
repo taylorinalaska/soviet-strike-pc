@@ -203,3 +203,86 @@ pub fn length(w: &mut impl Host, s: u32) -> u32 { let mut n = 0; while w.r8(s.wr
 pub fn copy(w: &mut impl Host, to: u32, s: u32) { let mut k = 0; loop { let c = w.r8(s + k); w.w8(to + k, c); if c == 0 { return; } k += 1; } }
 pub fn append(w: &mut impl Host, to: u32, s: u32) { let n = length(w, to); copy(w, to + n, s); }
 pub fn same(w: &mut impl Host, a: u32, b: u32) -> bool { let mut k = 0; loop { let (x, y) = (w.r8(a + k), w.r8(b + k)); if x != y { return false; } if x == 0 { return true; } k += 1; } }
+/// Write text by a pattern: %d %i %u %o %x %X %b %c %s %p, and %f for 16.16 numbers, with the usual flags. Line ends
+/// get a carriage return. The values stand in a row from `values`; the result is the length. (0x8001f79c)
+pub fn format(w: &mut impl Host, to: u32, pattern: u32, values: u32) -> i32 {
+    let (mut p, mut v, mut out) = (pattern, values, Vec::<u8>::new());
+    loop {
+        let c = w.r8(p);
+        p += 1;
+        match c { 0 => break, b'%' => {} 10 => { out.extend([10, 13]); continue; } _ => { out.push(c); continue; } }
+        let (mut left, mut zeros, mut mark, mut sign) = (false, false, false, 0u8);
+        let (mut wide, mut exact) = (0i32, -1i32);
+        let mut next = |w: &mut _| { let r = Host::r32(w, v); v += 4; r };
+        let kind = loop {
+            let c = w.r8(p);
+            p += 1;
+            match c {
+                b' ' => if sign == 0 { sign = b' ' },
+                b'+' => sign = b'+',
+                b'#' => mark = true,
+                b'-' => left = true,
+                b'0' => zeros = true,
+                b'*' => { wide = next(w) as i32; if wide < 0 { wide = -wide; left = true; } }
+                b'.' => if w.r8(p) == b'*' { p += 1; exact = (next(w) as i32).max(-1); } else {
+                    exact = 0;
+                    while w.r8(p).is_ascii_digit() { exact = exact * 10 + (w.r8(p) - b'0') as i32; p += 1; }
+                },
+                b'1'..=b'9' => { wide = (c - b'0') as i32; while w.r8(p).is_ascii_digit() { wide = wide * 10 + (w.r8(p) - b'0') as i32; p += 1; } }
+                b'h' | b'l' => {}
+                _ => break c,
+            }
+        };
+        let mut text = Vec::<u8>::new();
+        // Fewest digits of a number.
+        let mut least = 0;
+        let mut prefix = false;
+        let mut number = |mut n: u32, base: u32| {
+            if exact >= 0 { zeros = false; }
+            least = exact;
+            if n == 0 && exact == 0 { return; }
+            loop { text.push(if kind == b'X' { b"0123456789ABCDEF" } else { b"0123456789abcdef" }[(n % base) as usize]); n /= base; if n == 0 { break; } }
+            if mark && base == 8 && text.last() != Some(&b'0') { text.push(b'0'); }
+            text.reverse();
+        };
+        match kind {
+            0 => break,
+            b'd' | b'D' | b'i' => { let n = next(w) as i32; if n < 0 { sign = b'-'; } number(n.unsigned_abs(), 10); }
+            b'u' | b'U' => { sign = 0; let n = next(w); number(n, 10); }
+            b'o' | b'O' => { sign = 0; let n = next(w); number(n, 8); }
+            b'x' | b'X' | b'p' => { sign = 0; let n = next(w); prefix = kind != b'p' && mark && n != 0; number(n, 16); }
+            b'b' => { sign = 0; let n = next(w); number(n, 2); }
+            b'c' => { sign = 0; let mut n = next(w); while if exact < 0 { n != 0 } else { (text.len() as i32) < exact } { text.insert(0, n as u8); n >>= 8; } }
+            b's' => {
+                sign = 0;
+                let mut s = next(w);
+                if s == 0 { s = 0x8007_df78; }
+                while (exact < 0 || (text.len() as i32) < exact) && w.r8(s) != 0 { text.push(w.r8(s)); s += 1; }
+            }
+            b'f' => {
+                let mut n = next(w);
+                if (n as i32) < 0 { n = n.wrapping_neg(); sign = b'-'; }
+                text = (n >> 16).to_string().into_bytes();
+                let mut rest = n & 0xffff;
+                if rest != 0 || exact > 0 {
+                    text.push(b'.');
+                    for k in 0..5 { if if exact < 0 { rest == 0 } else { exact <= k } { break; } rest *= 10; text.push((rest >> 16) as u8 + b'0'); rest &= 0xffff; }
+                }
+            }
+            _ => { out.push(kind); continue; }
+        }
+        let size = text.len() as i32 + (sign != 0) as i32 + prefix as i32 * 2;
+        let full = size.max(least);
+        let pad = (wide - full).max(0) as usize;
+        if !left && !zeros { out.extend(vec![b' '; pad]); }
+        if sign != 0 { out.push(sign); }
+        if prefix { out.extend([b'0', kind]); }
+        if zeros && !left { out.extend(vec![b'0'; pad]); }
+        out.extend(vec![b'0'; (least - size).max(0) as usize]);
+        out.extend(text);
+        if left { out.extend(vec![b' '; pad]); }
+    }
+    for (k, c) in out.iter().enumerate() { w.w8(to + k as u32, *c); }
+    w.w8(to + out.len() as u32, 0);
+    out.len() as i32
+}

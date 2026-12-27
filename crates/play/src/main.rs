@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(root.join("saves"))?;
     m.bios.cards[0] = Some(fs::read(&card).ok().filter(|c| c.len() == 128 * 1024).unwrap_or_else(psx::bios::blank_card));
     if let Some(s) = opt("--state") { m.load(&fs::read(s)?)?; }
-    if a.iter().any(|x| x == "--native") { m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
+    if a.iter().any(|x| x == "--native") { m.install(verify::REPLACED); m.install(verify::COMMON); m.install(verify::GAME); m.install(verify::FEND); }
 
     let mut win = Window::new("Soviet Strike (development build)", 960, 720, WindowOptions { resize: true, scale: Scale::X1, scale_mode: ScaleMode::AspectRatioStretch, ..Default::default() })?;
     let ring: Arc<Mutex<VecDeque<[i16; 2]>>> = Default::default();

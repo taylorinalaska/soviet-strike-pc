@@ -37,6 +37,7 @@ impl Machine {
     pub fn record_library(&mut self, list: &[u32], imitate: fn(&mut Machine, u32) -> u64) {
         LIBRARY.with(|l| l.set(Some(imitate)));
         for a in list { self.hooks.insert(*a, library); }
+        LIBRARY_LIST.with(|l| l.borrow_mut().extend(list));
     }
     /// Replace original functions with native ones, without checking.
     pub fn install(&mut self, list: &[Native]) { for n in list { self.hooks.insert(n.addr, n.f); } }
@@ -47,6 +48,11 @@ impl Machine {
             STATS.with(|s| s.borrow_mut().insert(n.addr, Stat { name: n.name, ..Default::default() }));
             self.hooks.insert(n.addr, check);
         }
+    }
+    /// Functions that work in another way than the original's: see `check_replaced`.
+    pub fn install_replaced(&mut self, list: &[Native]) {
+        self.install_checked(list);
+        for n in list { self.hooks.insert(n.addr, check_replaced); }
     }
     fn undo(&mut self, j: &[(u32, u8)]) {
         for &(a, v) in j.iter().rev() { if a < 0x20_0000 { self.ram[a as usize] = v } else { self.scratch[(a & 0x3ff) as usize] = v } }
@@ -71,6 +77,7 @@ impl Regs {
         (m.gte, m.sr, m.cyc, m.nested, m.hook_armed, m.hook_pending) = (self.gte.clone(), self.sr, self.cyc, self.nested, self.armed, self.pending);
     }
 }
+thread_local! { static LIBRARY_LIST: std::cell::RefCell<std::collections::HashSet<u32>> = Default::default(); }
 thread_local! { static AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 struct GaveUp;
 /// Cycles that the original may run with interrupts held back: two lines of the picture.
@@ -198,6 +205,42 @@ fn check(m: &mut Machine) {
         s.calls += 1;
         s.skipped += skipped as u64;
         if !why.is_empty() { s.bad += 1; if s.first.is_none() { s.first = Some(format!("args {:x} {:x} {:x} {:x}: {why}", r[4], r[5], r[6], r[7])); } }
+    });
+}
+/// Run the native version as a trial and undo it, then run the original with interrupts. The original also
+/// writes things that only it needs, so this only asks that all the native version wrote is there, and the result.
+fn check_replaced(m: &mut Machine) {
+    if m.recorded.is_some() && LIBRARY_LIST.with(|l| l.borrow().contains(&m.hook_addr)) { return library(m); }
+    let addr = m.hook_addr;
+    if m.trial.is_some() || m.journal.is_some() { m.give_up_if_trial(); return run_original(m, addr); }
+    let n = TABLE.with(|t| t.borrow()[&addr]);
+    let before = Regs::take(m);
+    let (sp, tick, io) = (m.r[29], m.next_tick, m.touched_io);
+    m.sr &= !1;
+    m.next_tick = u64::MAX;
+    m.journal = Some(vec![]);
+    m.trial = Some(m.cyc + 200_000_000);
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (n.f)(m)));
+    m.trial = None;
+    let one = Trial::take(m, sp);
+    m.undo(&one.j);
+    before.put(m);
+    (m.next_tick, m.touched_io) = (tick, io);
+    if let Err(e) = &done { if !e.is::<GaveUp>() { std::panic::resume_unwind(done.unwrap_err()); } }
+    run_original(m, addr);
+    if m.fault.is_some() { return; }
+    let mut why = String::new();
+    // With a function to call at the end, the original only starts the read here.
+    let later = addr == 0x8001_e070 && before.r[7] != 0;
+    if done.is_ok() && !later {
+        for (a, v) in one.e.iter().filter(|(a, v)| m.byte(**a) != **v).take(4) { why += &format!("[{a:x}] want {:02x} got {v:02x}; ", m.byte(*a)); }
+        if n.returns && one.v != m.r[2] { why += &format!("v0 want {:x} got {:x}; ", m.r[2], one.v); }
+    }
+    STATS.with(|s| {
+        let mut s = s.borrow_mut(); let s = s.get_mut(&addr).unwrap();
+        s.calls += 1;
+        s.skipped += (done.is_err() || later) as u64;
+        if !why.is_empty() { s.bad += 1; let r = before.r; if s.first.is_none() { s.first = Some(format!("args {:x} {:x} {:x} {:x}: {why}", r[4], r[5], r[6], r[7])); } }
     });
 }
 /// What a trial run of the native version did.

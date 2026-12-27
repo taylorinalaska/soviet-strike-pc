@@ -42,9 +42,8 @@ pub fn show(w: &mut impl Host, _: u32, _: u32, k: u32) -> u32 {
     w.call(0x8005_67f4, &[b, a, 0x8007_e1cc]);
     0
 }
-/// Sometimes a clip after a crash, by how many attempts are left. (0x80030a24)
-///
-/// Each list has three ranges (first and last clip), then the clips.
+/// Sometimes a clip after a crash, by how many attempts are left.
+/// Each list has three ranges (first and last clip), then the clips. (0x80030a24)
 pub fn after_crash(w: &mut impl Host) {
     if list::random(w) & 0xffff >= 0x7fff { return; }
     let settings = w.r32(0x8007_e6ec);

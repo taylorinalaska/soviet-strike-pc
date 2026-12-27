@@ -26,6 +26,9 @@ pub trait Host {
     fn gte_get(&mut self, i: usize) -> u32;
     fn gte_run(&mut self, op: u32);
     fn tables(&mut self) -> Rc<Tables>;
+    /// Where a file is ("FOLDER\\NAME.EXT", in capitals) and its size, and bytes from such a place to memory.
+    fn find_file(&mut self, path: &str) -> Option<(u32, u32)>;
+    fn read_file(&mut self, at: u32, to: u32, bytes: u32);
 
     fn u8(&mut self, a: u32) -> u32 { self.r8(a) as u32 }
     fn u16(&mut self, a: u32) -> u32 { self.r16(a) as u32 }

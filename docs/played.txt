@@ -47,3 +47,8 @@
 80025e54 close the sound
 80035094 load a level's page of small pictures
 800418c0 load the fire pictures
+80011e1c start of the program
+80011e60 end of the program
+8001b908 fade to black between front end and mission
+800200bc wait for the next picture
+800442a8 start the disc and make its paths
