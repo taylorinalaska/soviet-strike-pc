@@ -1,5 +1,5 @@
 //! Software GPU: 1024x512 16-bit VRAM and the full GP0/GP1 command set.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Gpu {
     pub vram: Vec<u16>,
     fifo: Vec<u32>,
@@ -25,7 +25,7 @@ pub struct Gpu {
     /// Primitive counters since last cleared: polygons, lines, rectangles.
     pub counts: [u32; 3],
 }
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Img { x: u32, y: u32, w: u32, h: u32, i: u32 }
 #[derive(Clone, Copy, Default)]
 struct V { x: i32, y: i32, c: [i32; 3], u: i32, v: i32 }
@@ -40,6 +40,13 @@ impl Gpu {
         Gpu { vram: vec![0; 1024 * 512], fifo: vec![], need: 0, poly: false, image: None, out: None, status: 0, tw: [0; 4], clip: [0, 0, 1023, 511],
             off: [0; 2], dma_dir: 0, disp: (0, 0), hrange: (0x260, 0xc60), vrange: (0x10, 0x100), mode: 0, blank: true, line: 0, vblank: false,
             field: false, readreg: 0, cost: 0, counts: [0; 3] }
+    }
+    /// What differs in effect from another chip, leaving out the beam's place and counters.
+    pub fn differs(&self, o: &Gpu) -> Option<String> {
+        if let Some(k) = (0..self.vram.len()).find(|&k| self.vram[k] != o.vram[k]) { return Some(format!("video memory at {},{}: {:04x} {:04x}", k % 1024, k / 1024, self.vram[k], o.vram[k])); }
+        let state = |g: &Gpu| format!("{:x?}", (&g.fifo, g.poly, g.image.is_some(), g.out.is_some(), g.status, g.tw, g.clip, g.off, (g.disp, g.hrange, g.vrange, g.mode, g.blank)));
+        let (a, b) = (state(self), state(o));
+        (a != b).then(|| format!("{a} / {b}"))
     }
     pub fn take_cost(&mut self) -> u64 { std::mem::take(&mut self.cost) }
     pub fn dot_div(&self) -> u32 { if self.mode & 0x40 != 0 { 7 } else { [10, 8, 5, 4][(self.mode & 3) as usize] } }

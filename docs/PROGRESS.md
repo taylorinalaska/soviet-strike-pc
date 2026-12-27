@@ -38,7 +38,7 @@ modern resolutions, settings, PC features. Later: mods and a GECK-like editor, s
 2. Run `python -I tools/register.py <module>...`. It adds the lines to the tables in `crates/verify/src/lib.rs` (address, module::function(argument numbers),
    is the result checked) and the names to docs/symbols.tsv. Both overlays share their addresses, so the front end's functions are listed
    without the top bit (0009xxxx); its modules are named in `FEND` in that script.
-3. Run `bash tools/check.sh` (ten to twenty minutes). It plays 40 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
+3. Run `bash tools/check.sh` (ten to twenty minutes). It plays 45 stretches (fourteen tours of the front end, with four kinds of memory card; the pause screen, a briefing film and crew calls; mission 1: start, flying, fighting, crash, last life, crate pickup,
    people pickup and landing, two raids; title; missions 2 to 5: a raid and a pickup each) and compares every call. Done means compared and never different; it writes docs/checked.txt.
 4. A match only covers paths that ran. For rare events add a stretch with `POKE=` (see the top of crates/verify/src/bin/run.rs):
    it can change memory or move the helicopter to an object. `WHERE=1` lists objects; only ones with flag 0x1000000 at +0x14 are active.
@@ -58,6 +58,7 @@ the harness's return address, and the unused word after a message table's end ma
 - [~] File formats: containers read for all 88 tagged and .RES files (crates/strike/src/data.rs, docs/FORMATS.md). Contents mostly not decoded.
 - [~] Native rewrite: run tools/progress.py
 - [x] Films, speech clips, credits music and saved games work without the disc and memory card hardware
+- [x] Drawing library and picture decoder native, equal in every pixel of every call compared
 - [ ] Verification over all missions
 - [ ] Game runs without the reference machine
 - [ ] PC features: resolutions, widescreen, settings, key binding
@@ -79,12 +80,18 @@ the harness's return address, and the unused word after a message table's end ma
 - BIOS StopPAD/StopCARD re-enabling interrupts is inferred from the game needing it.
 
 ## Next
-- Still original: `main` (800201b8) and the console's own library (from 8005b5fc), which the native code calls for drawing, sound, pads and
-  interrupts. The library is the last thing that ties the game to the reference machine: replace it part by part (drawing lists to a
-  native renderer first, then sound sequences and voices, pads, heap and timing).
+- Still original: `main` (800201b8) and what is left of the console's own library (from 8005b5fc): sound sequences and voices, sound memory
+  and transfers, pads, waiting for the vertical blank, interrupts, rand and memcpy. The library is the last thing that ties the game to
+  the reference machine.
+- Drawing library (screen.rs) and picture decoder (pictures.rs) are native. They reach the graphics chip through `Host::screen_send`,
+  `screen_control` and `screen_take`, so a modern renderer goes there. They are compared with `NATIVE=draw` (run.exe): the native function
+  runs, all is put back, the original runs, and video memory, chip state, written memory and result must be equal. check.sh does this in
+  five stretches. In native play drawing takes no time; `OLDDRAW=1` brings the original library back.
+- Saved states made by the original keep functions registered with its library (the table at 8007c480, for example). Native replacements
+  must use the library's own places for such things, or native play from a saved state waits for calls that never come.
 - console.rs has the library functions that only compute (angles, texture page numbers, usual drawing settings). GsGetTimInfo (8006078c) is
-  translated but no compared stretch reached it. After it: rand, memcpy, SetDrawMode, then the drawing library.
-- Count on 2026-12-27: 1102 of 1324 game functions compared and equal (83.9 % of the bytes, 254 million calls), 46 only checked by playing, 102 replaced,
+  translated but no compared stretch reached it. Left of this kind: rand, memcpy.
+- Count on 2026-12-27: 1102 of 1324 game functions compared and equal (83.9 % of the bytes), 46 only checked by playing, 102 replaced,
   74 small ones not reached by any test (72 of them are translated; no native version: 800201b8, 8004ee58; progress.py lists all as "still original").
 - While a long function runs again with interrupts, what interrupts call is now compared too; before, it was silently left out.
 - Functions in docs/replaced.txt have no counterpart: native code does their work in another way (disc access, film streaming, speech

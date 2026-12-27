@@ -92,6 +92,9 @@ pub struct Machine {
     /// for buttons over many frames, so this also runs in the middle of such calls.
     #[serde(skip)]
     pub between: Option<Box<dyn FnMut(&mut Machine)>>,
+    /// Pixels that native code decoded.
+    #[serde(skip)]
+    pub decoded: std::collections::VecDeque<u8>,
     /// Folder of saved games that native code reads and writes.
     #[serde(skip)]
     pub saves: std::path::PathBuf,
@@ -118,7 +121,7 @@ impl Machine {
             ram, scratch: vec![0; 1024], gte: Default::default(), gpu: gpu::Gpu::new(), spu: spu::Spu::new(),
             cd: cd::Cd::new(disc), mdec: Default::default(), dma: Default::default(), timers: Default::default(),
             istat: 0, imask: 0, cyc: 0, pace: 0, pace_rest: 0, next_tick: 0, next_line: LINE_CYC, next_sample: 768, line: 0, frame: 0,
-            bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false, trial: None, frame_fill: None, watch: None, recorded: None, between: None, saves: Default::default(), nested: 0,
+            bios: Default::default(), pad: [0; 2], audio: vec![], hooks: Default::default(), hook_addr: 0, hook_pending: None, hook_armed: None, fault: None, sr_log: Default::default(), trace: None, journal: None, touched_io: false, trial: None, frame_fill: None, watch: None, recorded: None, between: None, saves: Default::default(), decoded: Default::default(), nested: 0,
         }
     }
     pub(crate) fn note_sr(&mut self) { if self.sr_log.len() == 12 { self.sr_log.pop_front(); } self.sr_log.push_back((self.cyc, self.pc, self.r[31], self.sr)); }

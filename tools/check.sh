@@ -51,6 +51,15 @@ run story m1_fly.st 8000 "6000:0,7800:10" "6050:8007e098.4=2,6050:8007e094.4=1" 
 run story2 m4_fly.st 7900 "0:0,7800:10" "5650:8007e098.4=a,5650:8007e094.4=1" &
 run over m1_fly.st 7300 "6000:0" "6010:*8007e6ec.1=0,6011:80083786.2=1" &
 wait
+# The drawing library and picture decoder, compared by the pictures they make.
+draw() { LOAD=states/$2 NATIVE=draw timeout 1500 ./target/release/run.exe . $3 0 $out/$1 "$4" > $out/$1.txt 2>&1 || echo "$1 did not finish"; }
+keys() { grep "^run $1 " tools/check.sh | cut -d'"' -f2; }
+(NATIVE=draw timeout 1500 ./target/release/run.exe . 6000 0 $out/d_boot "0:0,2900:8,2910:0,3100:8,3110:0,3500:8,3510:0,5000:4010,5150:0" > $out/d_boot.txt 2>&1 || echo "d_boot did not finish") &
+draw d_menu title.st 5300 "$(keys menu5)" &
+draw d_film m1_fly.st 7700 "$(keys film)" &
+draw d_fight m1_fly.st 7200 "$(keys fight)" &
+draw d_raid m4_fly.st 7000 "$(keys raid4m)" &
+wait
 grep -h FAULT $out/*.txt
 python -I - $out <<'P'
 import re,sys,glob

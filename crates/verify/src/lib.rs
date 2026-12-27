@@ -47,6 +47,11 @@ impl Host for World<'_> {
     fn samples_left(&mut self) -> bool { self.0.cd.left() }
     fn stop_samples(&mut self) { self.0.cd.stop() }
     fn finish_uploads(&mut self) { if !self.0.comparing() { self.call(0x8005_d5ec, &[0]); } }
+    fn decoded(&mut self) -> &mut std::collections::VecDeque<u8> { &mut self.0.decoded }
+    fn interrupt(&mut self, f: u32) { if !self.0.comparing() { self.call(f, &[]); } }
+    fn screen_send(&mut self, words: &[u32]) { for v in words { self.0.gpu.gp0(*v); } self.0.gpu.take_cost(); }
+    fn screen_control(&mut self, word: u32) { self.0.gpu.gp1(word) }
+    fn screen_take(&mut self) -> u32 { self.0.gpu.read() }
     fn load_save(&mut self, name: &str) -> Option<Vec<u8>> { std::fs::read(self.0.saves.join(name)).ok() }
     /// The new file takes the old one's place only once it is complete.
     fn store_save(&mut self, name: &str, bytes: &[u8]) -> bool {
@@ -109,6 +114,39 @@ pub const REPLACED: &[Native] = natives! {
     0x8001eb18 files::read_all(0 1 2) true;
     0x8001ec00 files::load(0 1 2 3) true;
     0x8001ece0 files::load_new(0 1 2 3 4) true;
+};
+/// The drawing library. `NATIVE=draw` compares it with the original by what is in video memory afterwards.
+pub const DRAWING: &[Native] = natives! {
+    0x8005d14c screen::reset(0) true;
+    0x8005d3bc screen::set_debug(0) true;
+    0x8005d4d4 screen::chip() true;
+    0x8005d550 screen::show(0) false;
+    0x8005d5ec screen::sync(0) true;
+    0x8005d780 screen::clear(0 1 2 3) true;
+    0x8005d814 screen::load(0 1) true;
+    0x8005d878 screen::store(0 1) true;
+    0x8005d8dc screen::shift(0 1 2) true;
+    0x8005da58 screen::empty_list(0 1) true;
+    0x8005daf0 screen::draw_one(0) false;
+    0x8005db50 screen::draw_list(0) false;
+    0x8005e2d4 screen::make_settings(0 1) false;
+    0x8005dbc4 screen::use_settings(0) true;
+    0x8005dc88 screen::settings(0) true;
+    0x8005dcc0 screen::use_display(0) true;
+    0x8005e0e4 screen::display(0) true;
+};
+/// The picture decoder, compared by the pixels it makes, also with `NATIVE=draw`.
+pub const DECODER: &[Native] = natives! {
+    0x8007267c pictures::reset(0) false;
+    0x800727ac pictures::put(0 1) false;
+    0x80072828 pictures::take(0 1) false;
+};
+/// The rest of it. The chip's own version of these has nothing to compare with.
+pub const DECODER_WAITS: &[Native] = natives! {
+    0x80072848 pictures::codes_done(0) true;
+    0x80072868 pictures::pixels_done(0) true;
+    0x80072888 pictures::on_codes(0) true;
+    0x800728ac pictures::on_pixels(0) true;
 };
 /// Recordings, and the start of the disc: these work the sound output directly, so they are not run when comparing.
 pub const DIRECT: &[Native] = natives! {
@@ -1236,6 +1274,7 @@ pub const COMMON: &[Native] = natives! {
     0x8005fefc console::draw_place(0 1 2 3 4) true;
     0x8005ffbc console::show_place(0 1 2 3 4) true;
     0x8005fff8 console::texture_page(0 1 2 3) true;
+    0x8005e27c screen::make_mode(0 1 2 3 4) false;
 };
 /// Only while the gameplay overlay is loaded.
 pub const GAME: &[Native] = natives! {

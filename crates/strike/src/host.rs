@@ -37,6 +37,14 @@ pub trait Host {
     fn stop_samples(&mut self);
     /// Wait until pictures sent to video memory have arrived. Only native code is fast enough to need it.
     fn finish_uploads(&mut self);
+    /// Pixels decoded and not fetched yet.
+    fn decoded(&mut self) -> &mut std::collections::VecDeque<u8>;
+    /// Call a function that the console's hardware used to call.
+    fn interrupt(&mut self, f: u32);
+    /// The graphics chip: drawing commands, a control command, and a word of its answer.
+    fn screen_send(&mut self, words: &[u32]);
+    fn screen_control(&mut self, word: u32);
+    fn screen_take(&mut self) -> u32;
     /// Read a file of saved games; write one, and whether that worked.
     fn load_save(&mut self, name: &str) -> Option<Vec<u8>>;
     fn store_save(&mut self, name: &str, bytes: &[u8]) -> bool;

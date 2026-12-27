@@ -49,6 +49,8 @@ impl Machine {
             self.hooks.insert(n.addr, check);
         }
     }
+    /// The drawing library: see `check_drawing`.
+    pub fn install_drawing(&mut self, list: &[Native]) { self.install_checked(list); for n in list { self.hooks.insert(n.addr, check_drawing); } }
     /// Functions that work in another way than the original's: see `check_replaced`.
     pub fn install_replaced(&mut self, list: &[Native]) {
         self.install_checked(list);
@@ -245,6 +247,47 @@ fn check_replaced(m: &mut Machine) {
         let mut s = s.borrow_mut(); let s = s.get_mut(&addr).unwrap();
         s.calls += 1;
         s.skipped += (done.is_err() || later) as u64;
+        if !why.is_empty() { s.bad += 1; let r = before.r; if s.first.is_none() { s.first = Some(format!("args {:x} {:x} {:x} {:x}: {why}", r[4], r[5], r[6], r[7])); } }
+    });
+}
+/// Compare drawing functions: run the native one on the graphics chip, put everything back, run the original, wait until it is done,
+/// and compare the chip, the memory the native one wrote, and the result.
+fn check_drawing(m: &mut Machine) {
+    const DRAW_SYNC: u32 = 0x8005_d5ec;
+    const PIXELS_SYNC: u32 = 0x8007_2868;
+    let addr = m.hook_addr;
+    if m.trial.is_some() || addr == DRAW_SYNC { return run_original(m, addr); }
+    let n = TABLE.with(|t| t.borrow()[&addr]);
+    let before = Regs::take(m);
+    let sp = m.r[29];
+    m.call_guest(DRAW_SYNC, &[0]);
+    before.put(m);
+    let (old, tick) = (m.gpu.clone(), m.next_tick);
+    m.next_tick = u64::MAX;
+    m.journal = Some(vec![]);
+    m.trial = Some(m.cyc + 200_000_000);
+    (n.f)(m);
+    m.trial = None;
+    let one = Trial::take(m, sp);
+    let new = std::mem::replace(&mut m.gpu, old);
+    m.undo(&one.j);
+    before.put(m);
+    m.next_tick = tick;
+    // Interrupts show pictures and send textures; they wait until this is compared.
+    let on = m.sr & 1;
+    m.sr &= !1;
+    run_original(m, addr);
+    let v0 = m.r[2];
+    m.call_guest(if addr == 0x8007_2828 { PIXELS_SYNC } else { DRAW_SYNC }, &[0]);
+    m.r[2] = v0;
+    m.sr |= on;
+    if m.fault.is_some() { return; }
+    let mut why = new.differs(&m.gpu).map_or(String::new(), |s| format!("native / original: {s}; "));
+    for (a, v) in one.e.iter().filter(|(a, v)| m.byte(**a) != **v).take(4) { why += &format!("[{a:x}] want {:02x} got {v:02x}; ", m.byte(*a)); }
+    if n.returns && one.v != v0 { why += &format!("v0 want {v0:x} got {:x}; ", one.v); }
+    STATS.with(|s| {
+        let mut s = s.borrow_mut(); let s = s.get_mut(&addr).unwrap();
+        s.calls += 1;
         if !why.is_empty() { s.bad += 1; let r = before.r; if s.first.is_none() { s.first = Some(format!("args {:x} {:x} {:x} {:x}: {why}", r[4], r[5], r[6], r[7])); } }
     });
 }

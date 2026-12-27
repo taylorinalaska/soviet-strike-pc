@@ -33,6 +33,8 @@ pub mod movie;
 pub mod recording;
 pub mod card;
 pub mod console;
+pub mod screen;
+pub mod pictures;
 pub mod kinds;
 pub mod pause;
 pub mod action;
